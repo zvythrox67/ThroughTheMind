@@ -1,4 +1,5 @@
 import random
+import math
 
 TOTAL_LEVELS = 5
 WAKE = 6 * 60 + 30
