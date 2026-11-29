@@ -183,3 +183,229 @@ def day1(s):
     s.done_task(T1[13])
     yield Fade(0.0, 1.0, 1.0)
     yield TextCard(["12:00 AM", "You finally fall asleep."], 2.5)
+
+def day2(s):
+    new_day(s, 2, 45.0)
+    s.fade = 1.0
+    s.set_tasks(["Go to school", "Go to class", "Do the memory test (your desk)", "Go to the lunchroom", "Sit with the girls in the corner",
+                 "Go to the gym", "Go home", "Go to sleep"])
+    yield TextCard(["DAY 2", "You were up all night overthinking."], 3.0)
+    yield Fade(1.0, 0.0, 1.0)
+    yield Say("Zee", "I'm so tired... I couldn't stop overthinking all night.")
+    s.anx_rate, s.vibe = 5, 4
+    s.anx_texts = ["I'm so tired.", "What if I mess up again?", "They didn't like me yesterday.", "I didn't sleep at all..."]
+    yield WaitAction("bus")
+    s.travel_to("hall", 230, 330)
+    yield WaitRoom("hall")
+    s.done_task("Go to school")
+    yield WaitRoom("classroom")
+    s.done_task("Go to class")
+    yield WaitAction("class_desk")
+    s.anx_cover = True
+    s.anx_rate = 14
+    r = yield game.MemoryObjects(popups=5, cover=True)
+    s.anx_cover = False
+    s.stat("energy", -8)
+    s.stat("grades", -3)
+    yield ResultScreen("Memory test", [("Objects in the right place", "%d / 8" % r["correct"]), ("Pop-ups closed", r["popups"])],
+                       "When anxiety is high, worries pop up all the time and cover what you're trying to focus on, so concentration gets even harder.")
+    s.done_task("Do the memory test (your desk)")
+    yield WaitRoom("lunchroom")
+    s.done_task("Go to the lunchroom")
+    yield Say("Zee", "The library is closed today. I have to sit at a lunch table.")
+    s.banner = "Pick the group of girls in the corner"
+    yield WaitAction("lunch_table", "corner")
+    s.banner = None
+    r = yield game.QAGame("Lunch with the girls", "The girls", GIRL_QS, 60, 10, "Mask and say you're fine", "Stay quiet", "(You have no energy left...)")
+    s.stat("energy", -(60 - r["coins"]) * 0.7 - 10)
+    s.stat("relationship", -10)
+    s.stat("happiness", -12)
+    yield Say("The girls", "...", "npc")
+    yield ResultScreen("Lunch with the girls", [("Questions answered", r["answered"]), ("Questions ignored", r["ignored"]), ("Points earned", r["points"]), ("Result", "They stopped talking to you")],
+                       "Masking (pretending to be fine) uses up a lot of energy. When it runs out, people with GAD can seem distant, and others may misunderstand and leave them out.")
+    s.done_task("Sit with the girls in the corner")
+    s.gloom = 1.0                                           # from here the world is gloomy
+    yield Say("Zee", "Everything feels so heavy and gray now...")
+    yield WaitRoom("gym")
+    s.done_task("Go to the gym")
+    s.anx_rate, s.vibe = 10, 5
+    s.anx_plain = False
+    yield Say("Zee", "It's an assembly. Everyone is talking and laughing with each other.")
+    yield Say("Zee", "I feel so left out. Maybe the girl I met earlier will talk to me.")
+    s.tasks.append(["Talk to Mia", False])
+    yield WaitAction("kid_talk")
+    yield Say("Mia", "...", "npc")
+    yield Say("Zee", "She's ignoring me. I knew it.")
+    s.done_task("Talk to Mia")
+    s.anx_rate, s.vibe, s.anx_plain = 24, 8, True
+    s.anx_texts = ["Ew, that's the girl with the messed up mind.", "She's so weird.", "Why is she even here?", "Look at her, she's shaking.",
+                   "I can feel them staring at me.", "I want to go home."]
+    yield Delay(13)
+    s.anx_plain = False
+    s.banner, s.banner_timer = "GO HOME!", 35.0
+    s.tasks.insert(0, ["Go home", False])
+    yield WaitCond(lambda sc: sc.room_id == "kitchen" or sc.banner_timer <= 0,
+                   lambda sc: (sc.cheat_goto("kitchen")))
+    if s.room_id != "kitchen":
+        yield Say("Zee", "I can't make it... I just want to be in my room.")
+    s.banner, s.banner_timer = None, None
+    s.done_task("Go home")
+    s.done_task("Go home")
+    fx_reset(s)
+    yield ResultScreen("What happened today", [], "GAD makes people expect rejection, so they may avoid others or feel judged even when no one is. Stigma makes it harder to ask for support, and loneliness feeds the anxiety.",
+                       bars=True, bullets=["You felt left out in a crowd", "Worry made neutral looks feel like judgment", "You pulled away and felt even lonelier"])
+    s.stats["energy"] = 0.0
+    s.load_room("bedroom", 340, 500)
+    s.door_lock = True
+    s.banner = "Energy at 0. SLEEP"
+    yield WaitAction("bed")
+    s.done_task("Go to sleep")
+    yield Fade(0.0, 1.0, 1.0)
+    yield TextCard(["12:00 AM", "You sleep, but it doesn't help."], 2.5)
+
+def day3(s):
+    new_day(s, 3, 10.0, gloom=1.0)
+    s.fade = 1.0
+    s.set_tasks(["Eat breakfast", "Go to school"])
+    yield TextCard(["DAY 3"], 2.0)
+    yield Fade(1.0, 0.0, 1.0)
+    s.energy_banner = True
+    s.anx_rate, s.vibe = 8, 5
+    s.anx_texts = ["I can barely move.", "I'm so tired.", "Everything hurts.", "What's wrong with me?"]
+    yield WaitRoom("kitchen")
+    yield Say("Mom", "How are you feeling, sweetheart?")
+    yield Say("Zee", "I'm fine.")
+    yield Say("Mom", "You look tired. Did you sleep okay?")
+    yield Say("Mom", "Dad says hi, he's working late again.")
+    yield Say("Mom", "Don't forget your lunch today!")
+    yield WaitAction("dining")
+    yield Say("Zee", "I can barely eat...")
+    s.stat("energy", 0)
+    s.done_task("Eat breakfast")
+    s.slow, s.energy_drain = 0.35, 1.0
+    s.pulse_on = True
+    yield WaitCond(lambda sc: sc.stats["energy"] <= 0, lambda sc: sc.stats.update(energy=0.0))
+    s.done_task("Go to school")
+    s.energy_drain, s.slow, s.pulse_on = 0.0, 1.0, False
+    s.popups = []
+    yield Fade(0.0, 1.0, 2.0)
+    yield ResultScreen("You fainted", [], "Long-term stress and poor sleep wear the body down. GAD is a real health condition, not a weakness, and it needs care and support.",
+                       bars=False, kind="faint", bullets=["Feeling overwhelmed by workload", "Sleep problems and tiredness", "Body aches and tension", "Overwhelming anxiety"])
+    yield TextCard([""], 1.5)
+    fx_reset(s)
+    s.gloom = 0.0                                           # the gloomy screen is gone
+    s.stats["energy"] = 5.0
+    s.load_room("kitchen", 480, 430)
+    mom = s.add_npc("mother", 560, 430, "mom")
+    yield Fade(1.0, 0.0, 3.0)
+    yield Say("Mom", "Are you okay, dear?")
+    pick = yield Choose("You", "How do you answer?", ["\"I'm fine.\"   (-1 energy)", "(Ignore her)   (-0 energy)"])
+    if pick == 0:
+        s.stat("energy", -1)
+    yield Say("Mom", "Do you still want to go to school?")
+    pick = yield Choose("You", "Do you still want to go to school?", ["Yes   (-10 energy)", "No   (-0 energy)"])
+    if pick == 0:
+        s.stat("energy", -10)
+    yield Say("Zee", "When distress builds up, students may arrive late, ask to leave early, or miss school days, which can quickly create a cycle of falling further behind.")
+    pick = yield Choose("Zee", "What will you do for the rest of the day?", ["Help around the house   (-3 points)", "Stay in my room   (-0 points)"])
+    if pick == 0:
+        s.stat("energy", -3)
+        r = yield game.CardMatch()
+        s.stat("energy", 30)
+        s.stat("relationship", 15)
+        yield ResultScreen("Helping around the house", [("Pairs found", "%d / 8" % r["matches"]), ("Energy gained", "+30"), ("Relationship", "improved")],
+                           "Small helpful tasks can lift your mood and rebuild connection with family, even on a hard day.")
+    else:
+        r = yield game.WhackMole()
+        s.stat("energy", 30)
+        yield ResultScreen("Quiet time in your room", [("Thoughts whacked", r["hits"]), ("Thoughts missed", r["misses"]), ("Energy gained", "+30")],
+                           "Noticing and pushing back on anxious thoughts one at a time is a real coping skill, and it can help the mind quiet down.")
+    s.remove_npc(mom)
+    s.set_tasks(["Go to sleep"])
+    yield WaitRoom("bedroom")
+    yield WaitAction("bed")
+    s.done_task("Go to sleep")
+    yield Fade(0.0, 1.0, 1.0)
+    yield TextCard(["12:00 AM"], 2.0)
+
+
+def fail_result(title, rows):
+    return ResultScreen("FAILED: " + title, rows, "When anxiety and exhaustion pile up, every task feels impossible. This is why people with GAD need support, rest and treatment, not just more effort.")
+
+
+def day4(s):
+    new_day(s, 4, 40.0, gloom=0.5)
+    s.fade = 1.0
+    s.set_tasks(["Go to school", "Go to class", "Do the memory test (your desk)", "Go to the lunchroom", "Sit at a lunch table", "Go back to class",
+                 "Go home", "Do your homework", "Go to sleep"])
+    yield TextCard(["DAY 4"], 2.0)
+    yield Fade(1.0, 0.0, 1.0)
+    s.pulse_on = True
+    s.anx_rate, s.vibe = 26, 9
+    s.anx_texts = ["I can't do this.", "Everyone is staring.", "I'm going to fail everything.", "Why can't I be normal?", "I'm so tired.",
+                   "They all know.", "What if it never stops?", "I can't breathe."]
+    yield Say("Zee", "Everything is so loud inside my head today.")
+    yield WaitAction("bus")
+    s.travel_to("hall", 230, 330)
+    yield WaitRoom("hall")
+    s.done_task("Go to school")
+    yield WaitRoom("classroom")
+    s.done_task("Go to class")
+    yield WaitAction("class_desk")
+    s.anx_cover = True
+    r = yield game.MemoryObjects(popups=8, show_time=3.0, fail=True, cover=True)
+    s.anx_cover = False
+    yield fail_result("Memory test", [("Objects in the right place", "%d / 8" % r["correct"])])
+    s.done_task("Do the memory test (your desk)")
+    yield WaitRoom("lunchroom")
+    s.done_task("Go to the lunchroom")
+    yield WaitAction("lunch_table")
+    pick = yield Choose("Zee", "Where do you want to eat?", ["Eat in the library   (0 energy)", "Eat in the lunchroom   (-10 energy)"])
+    if pick == 0:
+        s.travel_to("library", 140, 540)
+        yield WaitRoom("library")
+    s.done_task("Sit at a lunch table")
+    kid = s.add_npc("female_student", s.px + 90, s.py + 4, "kid")
+    yield Say("Mia", "Hi...", "npc")
+    r = yield game.ScrambleGame(fail=True)
+    s.remove_npc(kid)
+    yield fail_result("Making conversation", [("Sentences finished", "%d / 4" % min(r["correct"], 1))])
+    yield WaitRoom("classroom")
+    s.done_task("Go back to class")
+    yield WaitAction("class_desk")
+    r = yield game.CheckGame(fail=True)
+    yield fail_result("Perfect worksheet", [("Answers correct", "%d / 5" % min(r["correct"], 1)), ("Times you re-checked", r["rechecks"])])
+    yield WaitAction("bus")
+    s.travel_to("kitchen", 700, 430)
+    yield WaitRoom("kitchen")
+    s.done_task("Go home")
+    yield Say("Mom", "...Honey?", "npc")
+    yield WaitRoom("bedroom")
+    yield WaitAction("desk")
+    yield game.FocusGame()
+    yield fail_result("Homework", [("Score", "LOW")])
+    s.done_task("Do your homework")
+    yield WaitAction("bed")
+    s.done_task("Go to sleep")
+    yield Fade(0.0, 1.0, 1.0)
+
+
+def ending(s):
+    fx_reset(s)
+    s.gloom = 0.0
+    yield TextCard(["Every Task failed for the Day!"], 3.0)
+    s.fade = 0.0
+    s.glitch = 2.5
+    yield TextCard([""], 2.5, bg=(10, 8, 30))
+    yield game.Shooter()
+    yield TextCard(["You escaped the thoughts..."], 3.0)
+    yield VideoCard("ending")
+    yield TextCard(["Through the Mind", "Thank you for playing."], 4.0)
+
+
+def story(s):
+    yield from day1(s)
+    yield from day2(s)
+    yield from day3(s)
+    yield from day4(s)
+    yield from ending(s)
