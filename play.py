@@ -2,7 +2,7 @@ import math
 import random
 
 import pygame
-import minigames
+import game
 import pixel
 import ui
 import world
@@ -63,7 +63,7 @@ class PlayScene:
         self.pending, self.from_room, self.travel_state, self.travel_t = ex, self.room_id, 1, 0.0
 
     def minigame(self, kind, params, cb):
-        self.mini = minigames.make(kind, params)
+        self.mini = game.make(kind, params)
         self.mini_cb = cb
 
     def summary(self, title, body, buttons):
