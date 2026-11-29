@@ -1,788 +1,998 @@
 import random
 import math
 
-TOTAL_LEVELS = 5
-WAKE = 6 * 60 + 30
-CLASS_START = 8 * 60 + 30
-LATE_CUTOFF = 9 * 60 + 30
-LUNCH_OPENS = 11 * 60 + 30
-AFTERNOON = 13 * 60
-BEDTIME_OPENS = 19 * 60
-FORCED = 24 * 60 - 1
-ENERGY_DRAIN = 0.05
+import pygame
+import ui
+from ui import W, H, text, panel, shaky_text
 
-TASKS = {
-    "on_time": "Get to class by 8:30",
-    "morning_class": "Do your morning classwork",
-    "lunch": "Eat lunch",
-    "afternoon_class": "Do your afternoon classwork",
-    "family": "Spend time with family",
-    "homework": "Do your homework",
-}
+CREAM, INDIGO, INDIGO_DK, PINK, YELLOW, LAV, LAV_DK, LAV_LT, GOOD, BAD, CORAL, BLUE, VIOLET = (
+    ui.CREAM, ui.INDIGO, ui.INDIGO_DK, ui.PINK, ui.YELLOW, ui.LAV, ui.LAV_DK, ui.LAV_LT, ui.GOOD, ui.BAD, ui.CORAL, ui.BLUE, ui.VIOLET)
 
-LEVELS = [
-    {"name": "A Normal Day", "sev": 0.7,
-     "blurb": "Worry hums in the background all day. Your body can't quite relax.",
-     "new": ["Muscle tension: shoulders up, jaw clenched", "Constant low worry that drains your energy"]},
-    {"name": "The What-Ifs", "sev": 0.95,
-     "blurb": "Small choices start to feel risky. Your mind runs every worst case.",
-     "new": ["Racing 'what if' thoughts", "Decision paralysis: choices cost time", "Reassurance seeking"]},
-    {"name": "Under Pressure", "sev": 1.2,
-     "blurb": "A presentation today. Your heart races and your hands shake.",
-     "new": ["Shaky hands and a pounding heart", "Irritability: you snap at people you love", "Restless, light sleep"]},
-    {"name": "Tunnel Vision", "sev": 1.5,
-     "blurb": "The world narrows. Crowds feel unbearable and panic can hit with no warning.",
-     "new": ["Panic attacks", "Dizziness and tunnel vision", "Avoidance: you want to stay away from crowds"]},
-    {"name": "The Big Test", "sev": 1.8,
-     "blurb": "Exam day. Everything at once. Use everything you've learned.",
-     "new": ["Constant dread", "Frequent panic attacks", "Exhaustion"]},
-]
+def hit(r, pos):
+    return r[0] <= pos[0] <= r[0] + r[2] and r[1] <= pos[1] <= r[1] + r[3]
 
-WIN = {"grades": 75, "attendance": 75, "happiness": 75, "stress_max": 35,
-       "attentiveness": 70, "energy": 70, "health": 70, "relationships": 60}
-
-THOUGHTS = ["What if I failed that?", "What if everyone is mad at me?", "Did I lock the door?",
-            "What if something goes wrong?", "Everyone can tell I'm nervous."]
-
-INTRO = [
-    "Miku is a high school student living with generalized anxiety disorder (GAD): constant, "
-    "hard-to-control worry about everyday things, even when nothing is wrong.",
-    "Your body can't relax. Your shoulders creep up toward your ears, your jaw clenches, your neck "
-    "locks. Simple decisions feel impossible because you calculate every risk. You keep seeking "
-    "reassurance, and worrying burns through your energy.\n\nAnd it gets harder. Each level, the symptoms get stronger.",
-]
-
-COUNSELOR = [
-    "\"Thank you for telling me. What you describe sounds like generalized anxiety. It's very common "
-    "and very treatable. Your brain is sounding an alarm that doesn't need to go off.\"",
-    "\"Slow breathing tells your body it's safe. And try a 'worry time': write worries down and give "
-    "them 10 minutes later in the day.\"",
-    "\"Therapy, especially CBT, helps a lot with anxiety, and sometimes medication can too. Let's talk "
-    "with your parents about finding a specialist.\"",
-    "\"You're learning to notice worry without obeying it. That's real progress.\"",
-]
-
-
-def clamp(v, lo=0.0, hi=100.0):
-    return max(lo, min(hi, v))
-
-
-def fmt_time(m):
-    h = (m // 60) % 24
-    mm = m % 60
-    h12 = 12 if h % 12 == 0 else h % 12
-    return "%d:%02d %s" % (h12, mm, "AM" if h < 12 else "PM")
-
-
-class Dialogue:
-    """One dialogue box. Dialogue("text") or Dialogue("Speaker", "text")."""
-
-    def __init__(self, a, b=None):
-        if b is None:
-            self.speaker, self.text = "", a
-        else:
-            self.speaker, self.text = a, b
-        self.choices = []
-        self.on_close = None
-
-    def choice(self, label, fn=None):
-        self.choices.append((label, fn))
-        return self
-
-    def then(self, fn):
-        self.on_close = fn
-        return self
-
+def button(surf, rect, label, size=30, enabled=True, hover=False, color=None):
+    x, y, w, h = rect
+    fill = (58, 44, 104) if not enabled else (PINK if hover else (color or LAV_DK))
+    pygame.draw.rect(surf, INDIGO_DK, (x + 3, y + 5, w, h))
+    pygame.draw.rect(surf, fill, rect)
+    pygame.draw.rect(surf, (88, 78, 150) if not enabled else (YELLOW if hover else LAV_LT), rect, 3)
+    lines = ui.wrap(label, size, w - 16)
+    lh = ui.font(size).get_height()
+    ty = y + (h - lh * len(lines)) // 2
+    for ln in lines:
+        text(surf, ln, (x + w // 2, ty), size, ui.TEXT if enabled else (150, 140, 190), center=True)
+        ty += lh
 
 class Game:
+    modal = True
+    layer = "base"
     def __init__(self):
-        self.ui = None
+        self.done = False
+        self.t = 0.0
+        self.result = None 
         self.rng = random.Random()
-        self.st = {"happiness": 55.0, "stress": 45.0, "attentiveness": 65.0, "energy": 70.0, "health": 70.0}
-        self.rel = {"family": 50.0, "friends": 45.0, "teachers": 50.0, "classmates": 40.0}
-        self.grades = 68.0
-        self.attendance_pts = 0.0
-        self.levels_done = 0
-        self.level = 1
-        self.minutes = WAKE
-        self.room = "home"
-        self.counsel_visits = 0
-        self.tasks = {k: False for k in TASKS}
-        self.seen = set()
-        self.worry = 40.0
-        self.skill = 0.0
-        self.reassures = 0
-        self.thought_timer = 0.0
-        self.sleep_mult = 1.0
-        self.panics = 0
-        self.day_over = False
-        self.reset_flags()
-
-    def reset_flags(self):
-        self.arrival = "none"
-        self.breakfast = self.family_done = self.homework = False
-        self.morning_done = self.afternoon_done = self.lunch_done = self.group_done = False
-        self.counseled = self.teacher_done = self.left_early = self.forced = False
-        self.stall_count = 0
-        self.sleep_mult = 1.0
-        self.panics = 0
-
-    def sev(self):
-        return LEVELS[self.level - 1]["sev"]
-
-    def level_info(self):
-        return LEVELS[self.level - 1]
-
-    def get(self, s):
-        return self.st[s]
-
-    def modify(self, stat, d):
-        if d > 0 and stat == "stress":
-            return d * (1 + 0.4 * self.worry / 100) * (0.85 + 0.15 * self.sev())
-        return d
-
-    def change(self, s, d):
-        self.raw(s, self.modify(s, d))
-
-    def raw(self, s, d):
-        b = self.st[s]
-        a = clamp(b + d)
-        self.st[s] = a
-        if self.ui and abs(a - b) >= 2:
-            good = (a - b < 0) if s == "stress" else (a - b > 0)
-            self.ui.toast("%s %+d" % (s.capitalize(), round(a - b)), good)
-
-    def quiet(self, s, d):
-        self.st[s] = clamp(self.st[s] + d)
-
-    def relate(self, who, d):
-        b = self.rel[who]
-        a = clamp(b + d)
-        self.rel[who] = a
-        if self.ui and abs(a - b) >= 1:
-            self.ui.toast("%s %+d" % (who.capitalize(), round(a - b)), a > b)
-
-    def add_worry(self, d):
-        self.worry = clamp(self.worry + d)
-
-    def study(self, q):
-        gain = (100 - self.grades) * 0.04 * q
-        self.grades = clamp(self.grades + gain)
-        if self.ui and abs(gain) >= 0.4:
-            self.ui.toast("Grades %+.1f" % gain, gain > 0)
-
-    def mark(self, task):
-        self.tasks[task] = True
-
-    def thought(self, t):
-        if self.ui:
-            self.ui.thought(t)
-
-    def once(self, key):
-        k = "%d:%s" % (self.level, key)
-        if k in self.seen:
-            return False
-        self.seen.add(k)
-        return True
-
-    def rel_avg(self):
-        return sum(self.rel.values()) / len(self.rel)
-
-    def attendance(self):
-        return 100.0 if self.levels_done == 0 else 100.0 * self.attendance_pts / self.levels_done
-
-    def time(self):
-        return fmt_time(self.minutes)
-
-    def social(self):
-        self.raw("energy", -3)
-        if self.level >= 3 and self.get("stress") > 55:
-            self.relate("friends", -1.5 * (self.sev() - 0.9))
-
-    def study_quality(self):
-        return 1 - 0.2 * self.worry / 100
-
-    def crowd(self, room):
-        from world import crowd_of
-        return crowd_of(room)
-
-    def advance(self, mins):
-        mins = int(mins)
-        sev = self.sev()
-        self.minutes += mins
-        crowd = self.crowd(self.room)
-        self.add_worry(mins * (0.03 + 0.007 * crowd) * sev)
-        self.quiet("stress", mins * 0.03 * self.worry / 100 * sev)
-        self.quiet("energy", -mins * 0.02 * self.worry / 100 * sev)
-        self.thought_timer += mins
-        if self.thought_timer >= 60 / sev:
-            self.thought_timer = 0
-            self.thought(self.rng.choice(THOUGHTS))
-        self.raw("energy", -mins * ENERGY_DRAIN * (0.9 + 0.1 * sev))
-        self.quiet("stress", mins * 0.01 * crowd if crowd > 0 else -mins * 0.012)
-        self.quiet("happiness", -mins * 0.018)
-        self.maybe_panic(mins)
-        if self.minutes >= FORCED and not self.forced and not self.day_over:
-            self.forced = True
-            self.say(Dialogue("You can barely keep your eyes open. You fall asleep before you know it.")
-                     .then(lambda: self.end_day(True)))
-
-    def maybe_panic(self, mins):
-        if self.level < 4 or self.panics >= self.level - 2 or self.day_over:
-            return
-        if self.crowd(self.room) < 2 or self.worry < 55:
-            return
-        rate = 0.30 if self.level == 4 else 0.55
-        if self.rng.random() < rate * mins / 60.0:
-            self.panic()
-
-    def panic(self):
-        self.panics += 1
-        self.ui.panic_fx(9.0)
-
-        def breathe():
-            self.ui.minigame("breathing", {"panic": True, "sev": self.sev()}, self.done_panic)
-
-        def push():
-            self.advance(5)
-            self.raw("stress", 12)
-            self.raw("energy", -10)
-            self.raw("attentiveness", -10)
-            self.add_worry(6)
-            self.say(Dialogue("You grit your teeth and keep going. The attack fades slowly, but you feel wrung out."))
-
-        def hide():
-            self.advance(20)
-            self.add_worry(3)
-            self.quiet("stress", -4)
-            self.relate("teachers", -1)
-            self.say(Dialogue("You find somewhere quiet and wait for it to pass. It helps, but avoiding things makes the fear grow."))
-        self.say(Dialogue("PANIC", "Without warning, your heart starts pounding. Your chest is tight, you can't get enough air, "
-                                   "your hands go numb and shaky, and the room spins. It feels like something terrible is about to happen.")
-                 .choice("Ride it out with slow breathing", breathe)
-                 .choice("Push through and keep going", push)
-                 .choice("Hide until it passes (20 min)", hide))
-
-    def done_panic(self, r):
-        s = r["score"]
-        self.advance(10)
-        self.add_worry(-(10 + 3 * s))
-        self.raw("stress", -(6 + 2 * s))
-        self.skill = clamp(self.skill + 6 + 2 * s)
-        self.ui.panic_fx(0)
-        self.say(Dialogue("Slow breath in, slow breath out. The wave peaks and then it starts to fall. Panic always passes, even when it doesn't feel like it will."
-                          if s >= 3 else "It's hard to catch your breath, but the wave finally passes. Practicing the breathing makes it easier next time."))
-
-    def start_level(self):
-        self.minutes = WAKE
-        self.room = "home"
-        self.day_over = False
-        self.reset_flags()
-        self.tasks = {k: False for k in TASKS}
-        self.worry = max(22 * self.sev(), self.worry * 0.8)
-        self.reassures = 0
-
-    def morning(self):
-        t = ("Your alarm goes off at 6:30. You've been rehearsing what could go wrong today since before you woke up. "
-             "School starts at 8:30, and getting there takes about 30 minutes (10 to the bus stop, 20 on the bus).")
-        if self.level == 3:
-            t += "\n\nToday your group presents to the class."
-        if self.level == 5:
-            t += "\n\nToday is the big exam."
-        return Dialogue("Level %d" % self.level, t)
-
-    def end_day(self, was_forced=False):
-        if self.day_over:
-            return
-        self.day_over = True
-        pts = {"on_time": 1.0, "late": 0.6}.get(self.arrival, 0.3 if (self.arrival == "missed" and self.afternoon_done) else 0.0)
-        if self.arrival in ("on_time", "late") and not self.afternoon_done:
-            pts = max(0.0, pts - 0.4)
-        self.attendance_pts += pts
-        self.levels_done += 1
-        if pts == 0:
-            self.grades = max(0.0, self.grades - 4)
-        bed = self.minutes
-        if self.level >= TOTAL_LEVELS:
-            self.finish()
-            return
-        late = was_forced or bed > 22 * 60 + 30
-        quality = (1 - 0.25 * self.worry / 100) * self.sleep_mult
-        self.quiet("energy", (38 if late else 52) * quality)
-        self.quiet("stress", -22)
-        self.quiet("attentiveness", 14)
-        self.quiet("health", 2)
-        self.worry = clamp(self.worry - 8 * (self.sleep_mult - 0.6) / 0.4)
-        done = sum(1 for v in self.tasks.values() if v)
-        names = {"on_time": "On time", "late": "Late", "missed": "Missed the morning", "none": "Didn't go to school"}
-        lines = ["Arrival: " + names[self.arrival], "Bedtime: " + fmt_time(bed), ""]
-        for k, label in TASKS.items():
-            lines.append(("[x] " if self.tasks[k] else "[ ] ") + label)
-        lines.append("")
-        lines.append("Tasks %d/%d    Grades %d%%    Attendance %d%%" % (done, len(TASKS), round(self.grades), round(self.attendance())))
-        lines.append("Stress %d%%    Worry %d%%    Panic attacks %d" % (round(self.st["stress"]), round(self.worry), self.panics))
-        lines.append("")
-        nxt_info = LEVELS[self.level]
-        lines.append("Next: Level %d, \"%s\". The symptoms get stronger." % (self.level + 1, nxt_info["name"]))
-
-        def nxt():
-            self.level += 1
-            self.start_level()
-            self.ui.new_level()
-        self.ui.summary("Level %d complete" % self.level, "\n".join(lines), [("Level %d" % (self.level + 1), nxt)])
 
     def finish(self):
-        rows = [("Grades", self.grades, WIN["grades"], True), ("Attendance", self.attendance(), WIN["attendance"], True),
-                ("Happiness", self.st["happiness"], WIN["happiness"], True), ("Stress", self.st["stress"], WIN["stress_max"], False),
-                ("Attentiveness", self.st["attentiveness"], WIN["attentiveness"], True), ("Energy", self.st["energy"], WIN["energy"], True),
-                ("Health", self.st["health"], WIN["health"], True), ("Relationships", self.rel_avg(), WIN["relationships"], True)]
-        won = True
-        lines = []
-        for name, val, goal, high in rows:
-            ok = val >= goal if high else val <= goal
-            won = won and ok
-            lines.append("%s %s: %d%%  (goal %s %d%%)" % ("[x]" if ok else "[ ]", name, round(val), ">=" if high else "<=", goal))
-        lines.append("")
-        if won:
-            lines.append("You made it through all five levels. Not by being \"fixed\", but by finding support and facing "
-                         "worries instead of only avoiding them.")
-        else:
-            lines.append("These five levels were hard, and that is the point. Generalized anxiety disorder is a real condition, "
-                         "not a lack of willpower, and support from a counselor, therapist or doctor makes a big "
-                         "difference. Try again and see what changes.")
-        lines.append("")
-        lines.append("If you or someone you know is struggling, talk to a trusted adult, a school counselor or a "
-                     "doctor. In the US, call or text 988 anytime.")
-        self.ui.summary("You made it" if won else "End of the line", "\n".join(lines),
-                        [("Quit", self.ui.exit_to_menu)])
-
+        self.done = True
+        self.result = result
     def say(self, d):
         if d.choices:
             self.on_decision(d)
         self.ui.say(d)
 
-    def on_decision(self, d):
-        if self.level >= 2 and self.worry > 35 and "weighing every" not in d.text:
-            self.advance(int(round(4 * self.sev())))
-            self.quiet("stress", 2)
-            d.text += "\n\n(You spend a few minutes weighing every way this could go wrong before you can choose.)"
+    def update(self, dt, s):
+        self.t += dt
+    
+    def event(self, e, s):
+        pass
 
-    def act(self, action):
-        fn = getattr(self, "a_" + action, None)
-        if fn:
-            d = fn()
-            if d is not None:
-                self.say(d)
+    def draw(self, surf, s):
+        pass
 
-    def a_breakfast(self):
-        if self.breakfast:
-            return Dialogue("You've already eaten.")
+    def cheat(self):
+        self.finish({})
 
-        def sit():
-            self.breakfast = True
-            self.advance(15)
-            self.raw("energy", 12)
-            self.change("happiness", 3)
-            self.relate("family", 3)
-            self.social()
-            self.say(Dialogue("You sit and eat. Your mind keeps running through the day, but the table is warm."))
+    def mouse(self):
+        return pygame.mouse.get_pos()
+    
+class QAGame(Game):
+    def __init__(self, title, asker, questions, coins, cost, good_label="Say something nice", ignore_label="Ignore", fail_line="..."):
+        Game.__init__(self)
+        self.title, self.asker, self.qs = title, asker, questions
+        self.coins0, self.coins, self.cost = coins, coins, cost
+        self.i = 0
+        self.answered = self.ignored = self.points = 0
+        self.fb, self.fb_t = "", 0.0
+        self.good_label, self.ignore_label, self.fail_line = good_label, ignore_label, fail_line
+        self.g_rect, self.i_rect = (110, 470, 380, 100), (534, 470, 380, 100)
 
-        def go():
-            self.breakfast = True
-            self.advance(3)
-            self.raw("energy", 6)
-            self.say(Dialogue("You grab something and head for the door."))
-        return (Dialogue("Kitchen", "Mom and Dad are at the table. You catch yourself rehearsing everything that could go wrong today.")
-                .choice("Sit and eat with the family (15 min)", sit).choice("Grab something and go (3 min)", go))
-
-    def a_family(self):
-        if self.family_done:
-            return Dialogue("You've already spent time with your family today.")
-        d = Dialogue("Family", "Your family is gathered in the living room.")
-
-        def join():
-            self.family_done = True
-            self.advance(25)
-            self.mark("family")
-            self.relate("family", 6)
-            self.change("happiness", 4)
-            self.social()
-            self.say(Dialogue("You spend some time together. Talking about small things helps your shoulders drop a little."))
-
-        def ask():
-            self.family_done = True
-            self.advance(25)
-            self.mark("family")
-            self.reassures += 1
-            self.add_worry(-5)
-            if self.reassures >= 2:
-                self.relate("family", -2)
-                self.say(Dialogue("Mom", "\"Sweetheart, we've gone over this. It'll be fine.\" You feel a flash of irritation "
-                                         "at yourself, and at the question you can't stop asking."))
-            else:
-                self.relate("family", 2)
-                self.say(Dialogue("Mom", "\"You'll do great.\" It helps for a few minutes, then the doubt creeps back."))
-
-        def avoid():
-            self.family_done = True
-            self.relate("family", -3)
-            self.quiet("stress", -2)
-            self.say(Dialogue("Being alone feels easier, but also lonelier. You can hear them laughing in the other room."))
-        return (d.choice("Join them (25 min)", join)
-                .choice("Ask: \"Are you sure everything will be okay?\" (25 min)", ask)
-                .choice("Say you're tired and go to your room", avoid))
-
-    def a_homework(self):
-        if self.homework:
-            return Dialogue("Your homework is done for tonight.")
-        if self.arrival == "none" and self.minutes < CLASS_START + 240:
-            return Dialogue("You should head to school first.")
-
-        def start():
-            self.ui.minigame("check", {"worry": self.worry, "sev": self.sev()}, self.done_homework)
-        return Dialogue("Desk", "Time to get your homework done.").choice("Start", start).choice("Not yet")
-
-    def done_homework(self, r):
-        rechecks, trusted, correct = r["rechecks"], r["trusted"], r["correct"]
-        self.advance(50 + 6 * rechecks)
-        self.homework = True
-        self.mark("homework")
-        base = max(0.3, min(1.0, (self.get("attentiveness") + self.get("energy")) / 200))
-        self.study(base * self.study_quality() * (0.4 + 0.6 * correct / 5.0))
-        self.add_worry(0.8 * rechecks - 1.5 * trusted)
-        self.raw("stress", rechecks * 1.0)
-        self.raw("attentiveness", -3)
-        if rechecks >= 4:
-            t = "You checked and re-checked until the answers stopped looking like words. It took far longer than it needed to."
-        elif trusted >= 3:
-            t = "You made yourself move on, even with the 'what if it's wrong?' feeling. And the world didn't end."
-        else:
-            t = "You got through it, one worry at a time."
-        self.say(Dialogue(t))
-
-    def a_bed(self):
-        if self.minutes < BEDTIME_OPENS:
-            def rest():
-                self.advance(60)
-                self.raw("energy", 6)
-                self.add_worry(3)
-                self.say(Dialogue("You lie on top of the covers. You can't really nap, and your mind drifts to tomorrow. But your body gets a little rest."))
-            return (Dialogue("Bed", "It's too early to sleep (after 7 PM). You could lie down and rest for a while.")
-                    .choice("Rest for an hour (60 min)", rest).choice("Not yet"))
-
-        def sleep():
-            if self.level >= TOTAL_LEVELS:
-                self.end_day(False)
-            else:
-                self.ui.minigame("sleep", {"worry": self.worry, "sev": self.sev()}, self.done_sleep)
-        return Dialogue("Bed", "Go to sleep? This ends the level.").choice("Yes, sleep", sleep).choice("Not yet")
-
-    def done_sleep(self, r):
-        self.sleep_mult = 0.6 + 0.4 * r["score"]
-        self.end_day(False)
-
-    def a_classmates(self):
-        def hi():
-            self.advance(5)
-            self.relate("classmates", 3)
-            self.change("stress", 4)
-            self.social()
-            self.say(Dialogue("Asher", "\"Hey.\" Lamar nods at you. It's a little awkward, but it's okay."))
-
-        def phones():
-            self.quiet("stress", -1)
-            self.say(Dialogue("The music helps. It's quiet inside your head, but you feel apart from everyone."))
-        return (Dialogue("Asher & Lamar", "Two kids from your grade are chatting by the bench.")
-                .choice("Say hi (5 min)", hi).choice("Put your headphones in", phones))
-
-    def a_bus(self):
-        from world import Obj
-        self.ui.travel(Obj.travel("hall", 20, 170, 380, "bus"))
-
-    def a_class_desk(self):
-        if not self.morning_done:
-            self.start_class(True)
-        elif not self.afternoon_done:
-            if not self.lunch_done and self.minutes < AFTERNOON:
-                return Dialogue("Morning class is over. It's time for lunch.")
-            if self.minutes < AFTERNOON:
-                self.advance(AFTERNOON - self.minutes)
-            self.start_class(False)
-        else:
-            return Dialogue("Class is over for the day. Head home whenever you're ready.")
-
-    def start_class(self, morning):
-        if morning and self.minutes < CLASS_START:
-            self.advance(CLASS_START - self.minutes)
-        self.ui.minigame("focus", {"worry": self.worry, "sev": self.sev(), "exam": self.level == 5 and morning},
-                         lambda r: self.done_class(morning, r))
-
-    def done_class(self, morning, r):
-        self.advance(90 if morning else 75)
-        score, hits = r["score"], r["hits"]
-        q = max(0.3, min(1.0, (self.get("attentiveness") + self.get("energy")) / 200))
-        q = (0.25 + 0.9 * score) * q * self.study_quality()
-        if self.get("stress") > 65:
-            q *= 0.8
-        self.study(q)
-        self.raw("attentiveness", -2 - hits * 0.5)
-        self.add_worry(hits * 1.0)
-        if morning:
-            self.morning_done = True
-            self.mark("morning_class")
-        else:
-            self.afternoon_done = True
-            self.mark("afternoon_class")
-        if score >= 0.7:
-            t = "You kept your focus on the lesson and let the 'what ifs' drift past."
-        elif score >= 0.4:
-            t = "Your mind kept getting pulled away, but you caught enough to follow along."
-        else:
-            t = "Worries crowded out the lesson. You hardly took in anything. Your jaw is clenched and your shoulders are up around your ears."
-        self.say(Dialogue(t))
-
-    def a_group(self):
-        if self.arrival == "none":
-            return None
-        if not self.morning_done:
-            return Dialogue("Group work starts after the morning lesson.")
-        if self.group_done:
-            return Dialogue("Group work is finished for today.")
-        intro = ("Today your group presents to the class. Everyone's attention is pointed at you."
-                 if self.level == 3 else "Noah and Estella are waiting for you at the table.")
-
-        def speak():
-            self.ui.minigame("voice", {"worry": self.worry, "sev": self.sev(), "presenting": self.level == 3}, self.done_voice)
-
-        def hold():
-            self.group_done = True
-            self.advance(40)
-            self.change("stress", 3)
-            self.study(0.4)
-            self.relate("classmates", -2)
-            self.say(Dialogue("You get through it quietly, but Noah and Estella end up finishing your part for you."))
-
-        def skip():
-            self.group_done = True
-            self.advance(15)
-            self.quiet("stress", -5)
-            self.relate("teachers", -2)
-            self.relate("classmates", -3)
-            self.say(Dialogue("Leaving is a relief right away. But your group notices, and so does your teacher."))
-        return (Dialogue("Group work", intro).choice("Speak up and share your part", speak)
-                .choice("Hold back and let others lead (40 min)", hold).choice("Say you feel sick and leave", skip))
-
-    def done_voice(self, r):
-        s = r["score"]
-        self.group_done = True
-        self.advance(40)
-        self.change("stress", (16 + (4 if self.level == 3 else 0)) * (1 - 0.6 * s))
-        self.study(0.3 + 0.7 * s)
-        self.relate("classmates", 1 + 4 * s)
-        if s >= 0.6:
-            self.add_worry(-6)
-            t = "Your voice wobbled at first, but you kept going. People were focused on the work, not on you. Facing it made it a little less scary."
-        else:
-            self.add_worry(2)
-            t = "Your voice shook and your hands trembled. You got through it, but it felt like everyone noticed."
-        self.say(Dialogue(t))
-
-    def a_teacher(self):
-        if self.teacher_done:
-            return Dialogue("Ms. Park", "\"Let me know if you need anything else.\"")
-
-        def ask():
-            self.teacher_done = True
-            self.advance(10)
-            self.relate("teachers", 3)
-            self.study(0.5)
-            self.raw("attentiveness", 2)
-            self.say(Dialogue("Ms. Park", "\"Good question. Here's what I'd do...\" Her answer clears up what you were stuck on."))
-        return Dialogue("Ms. Park", "\"How's the assignment going?\"").choice("Ask a question (10 min)", ask).choice("\"I'm fine.\"")
-
-    def a_stall(self):
-        self.stall_count += 1
-        self.ui.minigame("breathing", {"sev": self.sev()}, self.done_breathing)
-
-    def done_breathing(self, r):
-        score = r["score"]
-        self.advance(10)
-        self.skill = clamp(self.skill + 8 + score * 2)
-        self.add_worry(-(6 + score * 3))
-        self.raw("stress", -(4 + score * 2))
-        if score >= 3:
-            t = "Your breathing slows and your shoulders drop. Your body starts to believe it's safe."
-        else:
-            t = "It's hard to settle, but slow breathing gets easier with practice."
-        self.say(Dialogue(t))
-
-    def a_lunch(self):
-        if self.lunch_done:
-            return Dialogue("You've already had lunch.")
-        if self.minutes < LUNCH_OPENS:
-            self.advance(LUNCH_OPENS - self.minutes)
-        self.ui.minigame("decision", {"worry": self.worry, "sev": self.sev()}, self.done_lunch)
-
-    def done_lunch(self, r):
-        choice, spiral = r["choice"], r["spiral"]
-        self.lunch_done = True
-        self.advance(int(12 * spiral))
-        self.raw("stress", 6 * spiral)
-        self.add_worry(4 * spiral - (3 if spiral < 0.5 else 0))
-        if choice == 0:
-            self.advance(30)
-            self.mark("lunch")
-            self.raw("energy", 16)
-            self.raw("health", 3)
-            self.relate("friends", 4)
-            self.change("happiness", 4)
-            self.social()
-            t = "You sit with Anika. She tells a story that makes you laugh, and for a few minutes you forget about everything else."
-        elif choice == 1:
-            self.advance(30)
-            self.mark("lunch")
-            self.raw("energy", 16)
-            self.raw("health", 3)
-            self.quiet("stress", -2)
-            self.relate("friends", -2)
-            t = "It's quieter here. Across the room, Anika looks over and wonders where you went."
-        else:
-            self.advance(10)
-            self.raw("health", -3)
-            self.raw("energy", -4)
-            self.relate("friends", -1)
-            t = "You couldn't decide, and the bell rang. Your stomach disagrees with how you spent lunch."
-        self.say(Dialogue(t))
-
-    def a_friends(self):
-        def chat():
-            self.advance(10)
-            self.relate("friends", 5)
-            self.change("happiness", 3)
-            self.change("stress", 1)
-            self.social()
-            self.say(Dialogue("You talk about a show you both like. It's an easy conversation."))
-
-        def open_up():
-            self.advance(20)
-            self.relate("friends", 5)
-            self.raw("stress", -6)
-            self.change("happiness", 4)
-            self.add_worry(-6)
-            self.social()
-            self.say(Dialogue("Anika listens without trying to fix anything. Saying it out loud makes it feel a little lighter."))
-
-        def validate():
-            self.advance(5)
-            self.reassures += 1
-            self.add_worry(-8)
-            if self.reassures >= 2:
-                self.relate("friends", -3)
-                self.say(Dialogue("Anika", "\"I already said it's fine!\" She sounds irritated, and you feel the worry come right back."))
-            else:
-                self.raw("stress", -4)
-                self.say(Dialogue("Anika", "\"Of course not!\" You feel better for about a minute, then the doubt creeps back."))
-        return (Dialogue("Anika", "\"Hey! Sit with us.\"")
-                .choice("Talk about something else (10 min)", chat)
-                .choice("Open up about how anxious you've been (20 min)", open_up)
-                .choice("Ask: \"Are you SURE you're not mad at me?\" (5 min)", validate))
-
-    def a_counselor(self):
-        if self.counseled:
-            return Dialogue("Ms. Rivera", "\"I have another student coming in. Come back tomorrow, okay? I'm glad you came.\"")
-        if self.arrival == "none":
-            return Dialogue("You should get to class first.")
-
-        def talk():
-            self.ui.minigame("sort", {"sev": self.sev()}, self.done_counsel)
-        return (Dialogue("Ms. Rivera", "\"Come in, sit anywhere. What's on your mind?\"")
-                .choice("Talk about what you've been going through (30 min)", talk).choice("\"I'm fine.\" (leave)"))
-
-    def done_counsel(self, r):
-        s = r["score"]
-        self.counseled = True
-        self.counsel_visits += 1
-        self.advance(30)
-        self.add_worry(-(8 + 10 * s))
-        self.skill = clamp(self.skill + 8 + 12 * s)
-        self.raw("stress", -10)
-        self.change("happiness", 5)
-        self.relate("teachers", 3)
-        line = COUNSELOR[min(self.counsel_visits, 4) - 1]
-        self.say(Dialogue("Ms. Rivera", line))
-
-    def a_coffee(self):
-        def coffee():
-            self.advance(10)
-            self.add_worry(18)
-            self.raw("stress", 8)
-            self.raw("energy", 8)
-            self.say(Dialogue("A few minutes later your heart is pounding and your hands shake. Caffeine can make anxiety worse."))
-
-        def tea():
-            self.advance(10)
-            self.add_worry(-8)
-            self.raw("stress", -4)
-            self.change("happiness", 2)
-            self.say(Dialogue("The warm cup in your hands helps your shoulders drop."))
-        return (Dialogue("Barista", "\"What can I get you?\" You're exhausted from worrying all night.")
-                .choice("Coffee (10 min)", coffee).choice("Herbal tea (10 min)", tea).choice("Nothing, just leave"))
-
-    def on_arrive(self, to, frm):
-        if to == "classroom" and self.arrival == "none":
-            self.evaluate_arrival()
+    def choose(self, good):
+        if self.fb_t > 0 or self.i >= len(self.qs):
             return
-        if to == "bus_stop" and frm == "hall" and self.maybe_left_early():
-            return
-        if self.level >= 4 and to in ("hall", "lunchroom") and self.once("avoid_" + to):
-            def go_in():
-                self.raw("stress", 4)
-                self.add_worry(-1)
-                self.say(Dialogue("Your legs feel like lead, but you go in anyway. The fear peaks and falls. You did it."))
-
-            def wait():
-                self.advance(10)
-                self.quiet("stress", -2)
-                self.add_worry(2)
-                self.say(Dialogue("You wait outside until it feels safer. Avoiding gives relief, but the fear gets stronger next time."))
-            self.say(Dialogue("Dread", "The noise and the crowd feel like too much. Everything in you says to turn around.")
-                     .choice("Go in anyway", go_in).choice("Wait outside for a bit (10 min)", wait))
-            return
-        notes = {"bus_stop": "Two kids look up from their phones. Your chest tightens. Did they notice something about you?",
-                 "hall": "The hallway is loud. You scan every face, sure someone is judging you.",
-                 "lunchroom": "The lunchroom is a wall of noise. Where to sit? What if you pick wrong?"}
-        if to in notes and self.once_global("note_" + to):
-            self.say(Dialogue(notes[to]))
-
-    def once_global(self, key):
-        if key in self.seen:
-            return False
-        self.seen.add(key)
-        return True
-
-    def evaluate_arrival(self):
-        if self.minutes <= CLASS_START:
-            self.arrival = "on_time"
-            self.mark("on_time")
-            self.relate("teachers", 2)
-            self.say(Dialogue("You slip into your seat before the bell. (On time)"))
-        elif self.minutes <= LATE_CUTOFF:
-            self.arrival = "late"
-            self.relate("teachers", -3)
-            self.change("stress", 6)
-            self.study(-0.5)
-            self.say(Dialogue("Class has already started. Every eye lands on you as you walk in. (Late)"))
+        if good and self.coins >= self.cost:
+            self.coins -= self.cost
+            self.answered += 1
+            self.points += 20
+            self.fb = "+20 points"
         else:
-            self.arrival = "missed"
-            self.morning_done = True
-            self.relate("teachers", -4)
-            self.change("stress", 8)
-            self.say(Dialogue("The morning lesson is almost over by the time you arrive. You can still make the afternoon. (Missed morning class)"))
+            self.ignored += 1
+            self.fb = self.fail_line if (good or self.coins < self.cost) else "(ignored)"
+        self.fb_t = 0.9
+        self.i += 1
 
-    def maybe_left_early(self):
-        if self.arrival in ("on_time", "late") and not self.afternoon_done and not self.left_early:
-            self.left_early = True
-            self.relate("teachers", -3)
-            self.say(Dialogue("You leave before afternoon class. Going home feels easier right now, but skipping will cost you."))
-            return True
-        return False
+    def event(self, e, s):
+        if e.type == pygame.KEYDOWN:
+            if e.key == pygame.K_1:
+                self.choose(True)
+            elif e.key == pygame.K_2:
+                self.choose(False)
+        elif e.type == pygame.MOUSEBUTTONDOWN and e.button == 1:
+            if hit(self.g_rect, e.pos):
+                self.choose(True)
+            elif hit(self.i_rect, e.pos):
+                self.choose(False)
+
+    def update(self, dt, s):
+        self.t += dt
+        if self.fb_t > 0:
+            self.fb_t -= dt
+            if self.fb_t <= 0 and self.i >= len(self.qs):
+                self.finish({"answered": self.answered, "ignored": self.ignored, "points": self.points, "coins": self.coins})
+
+    def cheat(self):
+        self.finish({"answered": 5, "ignored": len(self.qs) - 5, "points": 100, "coins": 10})
+
+    def draw(self, surf, s):
+        surf.fill((60, 40, 110))
+        for i in range(30):
+            pygame.draw.rect(surf, YELLOW, ((i * 197) % W, (i * 89) % 200, 3, 3))
+        text(surf, self.title, (W // 2, 18), 44, YELLOW, center=True, shadow=True)
+        # coins
+        text(surf, "Energy coins", (40, 70), 30)
+        pygame.draw.rect(surf, INDIGO_DK, (40, 100, 300, 22))
+        pygame.draw.rect(surf, YELLOW if self.coins >= self.cost else PINK, (40, 100, int(300 * self.coins / float(self.coins0)), 22))
+        pygame.draw.rect(surf, LAV, (40, 100, 300, 22), 3)
+        text(surf, "%d / %d" % (self.coins, self.coins0), (350, 100), 28)
+        text(surf, "Question %d of %d" % (min(self.i + 1, len(self.qs)), len(self.qs)), (W - 40, 70), 30, right=True)
+        text(surf, "Points: %d" % self.points, (W - 40, 100), 30, GOOD, right=True)
+        q = self.qs[min(self.i, len(self.qs) - 1)]
+        panel(surf, (110, 150, 800, 260), (255, 243, 196, 245), 4, (251, 107, 162, 255))
+        text(surf, self.asker, (134, 164), 32, PINK)
+        amp = 0.4 + 2.2 * self.i / float(len(self.qs))
+        for k, ln in enumerate(ui.wrap(q[0], 46, 740)):
+            shaky_text(surf, ln, (134, 214 + k * 50), 46, INDIGO_DK, amp, self.t)
+        can = self.coins >= self.cost
+        mx, my = self.mouse()
+        button(surf, self.g_rect, "1. %s: \"%s\"  (costs %d coins, +20)" % (self.good_label, q[1], self.cost) if can else
+               "1. Not enough energy to answer...", 26, can, can and hit(self.g_rect, (mx, my)))
+        button(surf, self.i_rect, "2. %s  (free, 0 points)" % self.ignore_label, 26, True, hit(self.i_rect, (mx, my)), (90, 70, 140))
+        if self.fb_t > 0:
+            text(surf, self.fb, (W // 2, 425), 40, GOOD if self.fb.startswith("+") else BAD, center=True, shadow=True)
+
+
+class ClassPicker(Game):
+    COURSES = {
+        "Advanced (10 pts)": (10, ["AP Calculus", "AP Chemistry", "AP English", "AP History"]),
+        "Honors (5 pts)": (5, ["Honors Algebra", "Honors Biology", "Honors English", "Honors Geography"]),
+        "Regular (0 pts)": (0, ["Math", "Science", "English", "History"]),
+    }
+
+    def __init__(self, points=30, slots=6):
+        Game.__init__(self)
+        self.points, self.slots = points, slots
+        self.picked = []
+        self.msg = ""
+        self.rects = []
+        for ci, (cat, (cost, names)) in enumerate(self.COURSES.items()):
+            for ni, n in enumerate(names):
+                self.rects.append(((40 + ci * 322, 200 + ni * 72, 300, 60), cat, cost, n))
+        self.ok_rect = (362, 560, 300, 60)
+
+    def spent(self):
+        return sum(c for _, c, _ in self.picked)
+
+    def event(self, e, s):
+        if e.type != pygame.MOUSEBUTTONDOWN or e.button != 1:
+            return
+        if hit(self.ok_rect, e.pos) and len(self.picked) == self.slots:
+            adv = sum(1 for _, c, _ in self.picked if c == 10)
+            self.finish({"classes": [(n, cat) for cat, c, n in self.picked], "spent": self.spent(), "adv": adv})
+            return
+        for r, cat, cost, n in self.rects:
+            if hit(r, e.pos):
+                item = (cat, cost, n)
+                if item in self.picked:
+                    self.picked.remove(item)
+                    self.msg = ""
+                elif len(self.picked) >= self.slots:
+                    self.msg = "Your schedule only has %d periods." % self.slots
+                elif self.spent() + cost > self.points:
+                    self.msg = "Not enough points for that one!"
+                else:
+                    self.picked.append(item)
+                    self.msg = ""
+
+    def cheat(self):
+        self.finish({"classes": [("AP Calculus", "Advanced"), ("AP English", "Advanced"), ("AP History", "Advanced"),
+                                 ("Math", "Regular"), ("Science", "Regular"), ("English", "Regular")], "spent": 30, "adv": 3})
+
+    def draw(self, surf, s):
+        surf.fill((60, 40, 110))
+        text(surf, "Pick your classes", (W // 2, 20), 54, YELLOW, center=True, shadow=True)
+        text(surf, "Points left: %d / %d        Periods filled: %d / %d" % (self.points - self.spent(), self.points, len(self.picked), self.slots),
+             (W // 2, 80), 34, center=True)
+        text(surf, "You have %d points. Choose %d classes." % (self.points, self.slots), (W // 2, 118), 28, LAV_LT, center=True)
+        for ci, cat in enumerate(self.COURSES):
+            text(surf, cat, (40 + ci * 322 + 150, 160), 32, PINK if ci == 0 else YELLOW if ci == 1 else GOOD, center=True)
+        mx, my = self.mouse()
+        for r, cat, cost, n in self.rects:
+            sel = (cat, cost, n) in self.picked
+            pygame.draw.rect(surf, INDIGO_DK, (r[0] + 3, r[1] + 5, r[2], r[3]))
+            pygame.draw.rect(surf, PINK if sel else (LAV_DK if not hit(r, (mx, my)) else LAV), r)
+            pygame.draw.rect(surf, YELLOW if sel else LAV_LT, r, 3)
+            text(surf, n + ("  [picked]" if sel else ""), (r[0] + r[2] // 2, r[1] + 16), 30, center=True)
+        if self.msg:
+            text(surf, self.msg, (W // 2, 520), 30, BAD, center=True)
+        button(surf, self.ok_rect, "Confirm schedule", 32, len(self.picked) == self.slots, hit(self.ok_rect, (mx, my)))
+
+
+ICONS = ["apple", "star", "key", "book", "heart", "moon", "bell", "leaf"]
+
+
+def draw_icon(surf, kind, cx, cy, r, bg=CREAM):
+    if kind == "apple":
+        pygame.draw.circle(surf, (210, 50, 70), (cx, cy + 4), r)
+        pygame.draw.rect(surf, (90, 50, 30), (cx - 2, cy - r - 4, 4, 10))
+        pygame.draw.ellipse(surf, (80, 200, 120), (cx + 2, cy - r - 4, 18, 10))
+    elif kind == "star":
+        pts = []
+        for i in range(10):
+            a = -math.pi / 2 + i * math.pi / 5
+            rr = r if i % 2 == 0 else r * 0.45
+            pts.append((cx + math.cos(a) * rr, cy + math.sin(a) * rr))
+        pygame.draw.polygon(surf, (250, 200, 40), pts)
+        pygame.draw.polygon(surf, (180, 120, 20), pts, 3)
+    elif kind == "key":
+        pygame.draw.circle(surf, (230, 180, 40), (cx - r // 2, cy), r // 2 + 4, 6)
+        pygame.draw.rect(surf, (230, 180, 40), (cx - r // 4, cy - 4, r + 8, 8))
+        pygame.draw.rect(surf, (230, 180, 40), (cx + r - 4, cy, 6, 14))
+    elif kind == "book":
+        pygame.draw.rect(surf, (70, 90, 200), (cx - r, cy - r + 6, r * 2, r * 2 - 10))
+        pygame.draw.rect(surf, CREAM, (cx - r + 6, cy - r + 12, r * 2 - 12, r * 2 - 22))
+        pygame.draw.rect(surf, (70, 90, 200), (cx - 2, cy - r + 6, 4, r * 2 - 10))
+    elif kind == "heart":
+        pygame.draw.circle(surf, PINK, (cx - r // 2, cy - 4), r // 2 + 4)
+        pygame.draw.circle(surf, PINK, (cx + r // 2, cy - 4), r // 2 + 4)
+        pygame.draw.polygon(surf, PINK, [(cx - r + 2, cy), (cx + r - 2, cy), (cx, cy + r)])
+    elif kind == "moon":
+        pygame.draw.circle(surf, YELLOW, (cx, cy), r)
+        pygame.draw.circle(surf, bg, (cx + r // 2, cy - r // 4), int(r * 0.85))
+    elif kind == "bell":
+        pygame.draw.polygon(surf, (240, 160, 60), [(cx - r, cy + r - 6), (cx - r // 2, cy - r + 4), (cx + r // 2, cy - r + 4), (cx + r, cy + r - 6)])
+        pygame.draw.circle(surf, (120, 70, 20), (cx, cy + r), 6)
+    elif kind == "leaf":
+        pygame.draw.ellipse(surf, (70, 190, 100), (cx - r, cy - r // 2, r * 2, r))
+        pygame.draw.line(surf, (30, 110, 60), (cx - r, cy + r // 3), (cx + r, cy - r // 3), 3)
+
+
+class MemoryObjects(Game):
+
+    def __init__(self, popups=2, show_time=7.0, fail=False, cover=False):
+        Game.__init__(self)
+        self.items = ICONS[:]
+        self.rng.shuffle(self.items)
+        self.show_time, self.fail, self.cover = show_time, fail, cover
+        self.phase = "show"
+        self.slots = [None] * 8
+        self.tray = ICONS[:]
+        self.rng.shuffle(self.tray)
+        self.sel = None
+        self.place_t = 0.0
+        self.popups = []
+        self.pending = sorted(self.rng.uniform(2.0, 18.0) for _ in range(popups))
+        self.closed = 0
+        self.msgs = ["Did I get them right?", "Everyone is faster than me.", "What if I forget?", "They're all watching my paper.", "I'm going to fail.", "Why is my heart so loud?", "Stop shaking!", "I can't focus!", "My stomach hurts", "I wanna go home", "What is wrong with me!?", "What is I mess up?", "What if-"]
+        self.cells = [(150 + (i % 4) * 190, 170 + (i // 4) * 170, 170, 150) for i in range(8)]
+        self.done_rect = (362, 560, 300, 56)
+
+    def event(self, e, s):
+        if e.type != pygame.MOUSEBUTTONDOWN or e.button != 1:
+            return
+        if self.popups:
+            p = self.popups[-1]
+            if hit((p["x"] + p["w"] - 36, p["y"] + 6, 30, 30), e.pos):
+                self.popups.pop()
+                self.closed += 1
+            return
+        if self.phase != "place":
+            return
+        for i, r in enumerate(self.cells):
+            if hit(r, e.pos):
+                if self.slots[i] is not None:
+                    self.tray.append(self.slots[i])
+                    self.slots[i] = None
+                elif self.sel is not None:
+                    self.slots[i] = self.sel
+                    self.tray.remove(self.sel)
+                    self.sel = None
+                return
+        for k, name in enumerate(self.tray):
+            if hit((60 + k * 112, 470, 100, 100), e.pos):
+                self.sel = name
+                return
+        if hit(self.done_rect, e.pos) and all(v is not None for v in self.slots):
+            self.end()
+
+    def end(self):
+        correct = sum(1 for a, b in zip(self.slots, self.items) if a == b)
+        if self.fail:
+            correct = min(correct, 2)
+        self.finish({"correct": correct, "time": self.place_t, "popups": self.closed})
+
+    def update(self, dt, s):
+        self.t += dt
+        if self.phase == "show":
+            if self.t >= self.show_time:
+                self.phase = "place"
+        elif not self.popups:
+            self.place_t += dt
+            while self.pending and self.place_t >= self.pending[0]:
+                self.pending.pop(0)
+                w, h = (520, 300) if self.cover else (380, 170)
+                x = self.rng.randint(120, W - w - 120) if not self.cover else 250
+                y = self.rng.randint(140, 400) if not self.cover else 150
+                self.popups.append({"x": x, "y": y, "w": w, "h": h, "t": self.rng.choice(self.msgs)})
+            if self.place_t > 34:
+                self.end()
+
+    def cheat(self):
+        self.finish({"correct": 4, "time": 20.0, "popups": 2})
+
+    def draw(self, surf, s):
+        surf.fill((70, 48, 120))
+        text(surf, "Memory test", (W // 2, 16), 50, YELLOW, center=True, shadow=True)
+        if self.phase == "show":
+            text(surf, "Memorize the objects: %d" % math.ceil(max(0, self.show_time - self.t)), (W // 2, 74), 40, center=True)
+            for i, r in enumerate(self.cells):
+                pygame.draw.rect(surf, CREAM, r)
+                pygame.draw.rect(surf, PINK, r, 4)
+                draw_icon(surf, self.items[i], r[0] + r[2] // 2, r[1] + r[3] // 2, 44)
+        else:
+            text(surf, "Put the objects back in the same order", (W // 2, 74), 36, center=True)
+            for i, r in enumerate(self.cells):
+                pygame.draw.rect(surf, (90, 70, 150), r)
+                pygame.draw.rect(surf, LAV_LT, r, 3)
+                if self.slots[i]:
+                    draw_icon(surf, self.slots[i], r[0] + r[2] // 2, r[1] + r[3] // 2, 44, (90, 70, 150))
+            for k, name in enumerate(self.tray):
+                r = (60 + k * 112, 470, 100, 100)
+                pygame.draw.rect(surf, CREAM, r)
+                pygame.draw.rect(surf, YELLOW if name == self.sel else PINK, r, 4)
+                draw_icon(surf, name, r[0] + 50, r[1] + 50, 34)
+            button(surf, self.done_rect, "Done", 34, all(v is not None for v in self.slots), False)
+        for p in self.popups:
+            panel(surf, (p["x"], p["y"], p["w"], p["h"]), (255, 243, 196, 250), 4, (251, 107, 162, 255))
+            pygame.draw.rect(surf, PINK, (p["x"] + p["w"] - 36, p["y"] + 6, 30, 30))
+            text(surf, "X", (p["x"] + p["w"] - 21, p["y"] + 9), 30, ui.WHITE, center=True)
+            for k, ln in enumerate(ui.wrap(p["t"], 40, p["w"] - 40)):
+                shaky_text(surf, ln, (p["x"] + 22, p["y"] + 60 + k * 44), 40, INDIGO_DK, 2.0, self.t)
+
+
+FOODS = ["Pizza", "Salad", "Burger", "Apple", "Soup"]
+
+
+def draw_food(surf, name, cx, cy):
+    pygame.draw.circle(surf, CREAM, (cx, cy), 46)
+    pygame.draw.circle(surf, PINK, (cx, cy), 46, 4)
+    if name == "Pizza":
+        pygame.draw.polygon(surf, (250, 200, 80), [(cx - 26, cy - 20), (cx + 26, cy - 20), (cx, cy + 30)])
+        for dx, dy in ((-8, -10), (8, -10), (0, 8)):
+            pygame.draw.circle(surf, (200, 40, 60), (cx + dx, cy + dy), 5)
+    elif name == "Salad":
+        pygame.draw.ellipse(surf, (80, 190, 110), (cx - 28, cy - 8, 56, 34))
+        pygame.draw.circle(surf, (230, 60, 60), (cx - 8, cy - 6), 7)
+        pygame.draw.circle(surf, (250, 200, 50), (cx + 10, cy - 8), 6)
+    elif name == "Burger":
+        pygame.draw.ellipse(surf, (220, 150, 70), (cx - 28, cy - 24, 56, 24))
+        pygame.draw.rect(surf, (90, 50, 30), (cx - 28, cy - 6, 56, 10))
+        pygame.draw.rect(surf, (80, 190, 90), (cx - 28, cy + 4, 56, 6))
+        pygame.draw.ellipse(surf, (220, 150, 70), (cx - 28, cy + 8, 56, 18))
+    elif name == "Apple":
+        pygame.draw.circle(surf, (210, 50, 70), (cx, cy + 4), 24)
+        pygame.draw.rect(surf, (90, 50, 30), (cx - 2, cy - 26, 4, 10))
+    else:
+        pygame.draw.ellipse(surf, (240, 150, 60), (cx - 28, cy - 4, 56, 32))
+        pygame.draw.line(surf, (200, 200, 220), (cx - 8, cy - 8), (cx - 8, cy - 22), 3)
+        pygame.draw.line(surf, (200, 200, 220), (cx + 8, cy - 8), (cx + 8, cy - 22), 3)
+
+
+class FoodPick(Game):
+    def __init__(self, fail=False):
+        Game.__init__(self)
+        self.fail = fail
+        self.target = self.rng.choice(FOODS)
+        self.items = []
+        for n in FOODS:
+            a = self.rng.uniform(0, 6.28)
+            sp = self.rng.uniform(420, 560) * (1.4 if fail else 1.0)
+            self.items.append({"n": n, "x": self.rng.uniform(100, W - 100), "y": self.rng.uniform(200, H - 100), "vx": math.cos(a) * sp, "vy": math.sin(a) * sp})
+        self.wrong = 0
+        self.limit = 8.0 if fail else 18.0
+        self.words = ["Hurry up!", "What if I pick wrong?", "Everyone is waiting.", "Just choose!", "They're annoyed.", "Why can't I decide?", "I'm falling behind!", "I can't concentrate!"]
+        self.bg = []
+        self.bg_t = 0.0
+        self.sw_t = 3.0
+
+    def update(self, dt, s):
+        self.t += dt
+        for it in self.items:
+            it["x"] += it["vx"] * dt
+            it["y"] += it["vy"] * dt
+            if it["x"] < 60 or it["x"] > W - 60:
+                it["vx"] = -it["vx"]
+                it["x"] = max(60, min(W - 60, it["x"]))
+            if it["y"] < 150 or it["y"] > H - 60:
+                it["vy"] = -it["vy"]
+                it["y"] = max(150, min(H - 60, it["y"]))
+        self.bg_t -= dt
+        if self.bg_t <= 0:
+            self.bg_t = 0.7
+            self.bg = [(self.rng.choice(self.words), self.rng.randint(20, W - 300), self.rng.randint(130, H - 40)) for _ in range(6)]
+        if self.fail:
+            self.sw_t -= dt
+            if self.sw_t <= 0:
+                self.sw_t = 2.5
+                self.target = self.rng.choice(FOODS)
+        if self.t >= self.limit:
+            self.finish({"win": False, "wrong": self.wrong, "time": self.t})
+
+    def event(self, e, s):
+        if e.type == pygame.MOUSEBUTTONDOWN and e.button == 1:
+            for it in reversed(self.items):
+                if math.hypot(e.pos[0] - it["x"], e.pos[1] - it["y"]) < 52:
+                    if it["n"] == self.target and not self.fail:
+                        self.finish({"win": True, "wrong": self.wrong, "time": self.t})
+                    else:
+                        self.wrong += 1
+                        if self.wrong >= 3:
+                            self.finish({"win": False, "wrong": self.wrong, "time": self.t})
+                    return
+
+    def cheat(self):
+        self.finish({"win": False, "wrong": 3, "time": 9.0})
+
+    def draw(self, surf, s):
+        surf.fill((88, 62, 150))
+        for t, x, y in self.bg:
+            text(surf, t, (x, y), 30, (150, 120, 210))
+        pygame.draw.rect(surf, INDIGO_DK, (0, 0, W, 120))
+        text(surf, "Zee wants to eat:  %s" % self.target, (W // 2, 24), 56, YELLOW, center=True, shadow=True)
+        text(surf, "Click it!   Mistakes: %d/3        Time: %d" % (self.wrong, max(0, math.ceil(self.limit - self.t))), (W // 2, 84), 30, center=True)
+        for it in self.items:
+            draw_food(surf, it["n"], int(it["x"]), int(it["y"]))
+
+
+class ScrambleGame(Game):
+    SENTS = [("Hi! I'm Mia, What's your name?", "Hi, my name is Zee."),
+             ("Cool! Do you like this school so far?", "Yes I do"),
+             ("Is it your first day? You seem nervous.", "Yes, It's my frist day, so I'm a little bit nervous."),
+             ("Do you want to hang out sometime?", "Maybe we could sit together at lunch tomorrow if you want."),
+             ("Yes of course! Anyway I gotta go", "See ya!")]
+
+    def __init__(self, fail=False):
+        Game.__init__(self)
+        self.fail = fail
+        self.i = 0
+        self.ok = self.timeouts = 0
+        self.limit = 3.0 if fail else 7.0
+        self.start_round()
+
+    def start_round(self):
+        self.q, self.ans = self.SENTS[self.i]
+        self.words = self.ans.split(" ")
+        self.order = list(range(len(self.words)))
+        self.rng.shuffle(self.order)
+        self.chosen = []
+        self.phase, self.pt, self.flash = "show", 0.0, 0.0
+        self.chips = []
+        for k, wi in enumerate(self.order):
+            wdt = ui.text_width(self.words[wi], 36) + 30
+            self.chips.append([wi, wdt])
+
+    def layout(self):
+        x, y, out = 60, 330, []
+        for wi, wdt in self.chips:
+            if wi in self.chosen:
+                continue
+            if x + wdt > W - 60:
+                x, y = 60, y + 70
+            out.append((wi, (x, y, wdt, 56)))
+            x += wdt + 14
+        return out
+
+    def advance(self, ok):
+        if ok:
+            self.ok += 1
+        else:
+            self.timeouts += 1
+        self.i += 1
+        if self.i >= len(self.SENTS):
+            self.finish({"correct": self.ok, "timeouts": self.timeouts})
+        else:
+            self.start_round()
+
+    def update(self, dt, s):
+        self.t += dt
+        self.pt += dt
+        self.flash = max(0.0, self.flash - dt)
+        if self.phase == "show" and self.pt >= (0.8 if self.fail else 2.4):
+            self.phase, self.pt = "play", 0.0
+        elif self.phase == "play" and self.pt >= self.limit:
+            self.advance(False)
+
+    def event(self, e, s):
+        if self.phase != "play" or e.type != pygame.MOUSEBUTTONDOWN or e.button != 1:
+            return
+        for wi, r in self.layout():
+            if hit(r, e.pos):
+                if wi == len(self.chosen):
+                    self.chosen.append(wi)
+                    if len(self.chosen) == len(self.words):
+                        self.advance(True)
+                else:
+                    self.flash = 0.4
+                    self.chosen = []
+                return
+
+    def cheat(self):
+        self.finish({"correct": 2, "timeouts": 2})
+
+    def draw(self, surf, s):
+        surf.fill((70, 48, 120))
+        text(surf, "Making conversation", (W // 2, 14), 48, YELLOW, center=True, shadow=True)
+        text(surf, "Sentence %d of %d" % (self.i + 1, len(self.SENTS)), (W // 2, 66), 28, LAV_LT, center=True)
+        panel(surf, (110, 100, 800, 90), (255, 243, 196, 245), 4, (251, 107, 162, 255))
+        text(surf, "Mia: \"%s\"" % self.q, (134, 130), 38, INDIGO_DK)
+        if self.phase == "show":
+            text(surf, "Remember your reply:", (W // 2, 230), 30, center=True)
+            for k, ln in enumerate(ui.wrap(self.ans, 46, 840)):
+                text(surf, ln, (W // 2, 280 + k * 50), 46, YELLOW, center=True, shadow=True)
+        else:
+            left = max(0.0, self.limit - self.pt)
+            pygame.draw.rect(surf, INDIGO_DK, (110, 210, 800, 14))
+            pygame.draw.rect(surf, GOOD if left > 2 else PINK, (110, 210, int(800 * left / self.limit), 14))
+            text(surf, " ".join(self.words[i] for i in self.chosen), (W // 2, 250), 40, GOOD, center=True)
+            for wi, r in self.layout():
+                button(surf, r, self.words[wi], 34, True, hit(r, self.mouse()))
+            if self.flash > 0:
+                text(surf, "Wrong order! Start again.", (W // 2, 560), 40, BAD, center=True, shadow=True)
+
+
+class CheckGame(Game):
+    def __init__(self, fail=False):
+        Game.__init__(self)
+        r = self.rng
+        self.qs = []
+        for i in range(5):
+            if i % 2 == 0:
+                a, b = r.randint(12, 49), r.randint(12, 49)
+                self.qs.append(("%d + %d" % (a, b), a + b))
+            else:
+                a, b = r.randint(3, 9), r.randint(6, 12)
+                self.qs.append(("%d x %d" % (a, b), a * b))
+        self.q, self.input, self.state = 0, "", "answer"
+        self.rechecks = self.trusted = self.correct = self.q_checks = 0
+        self.msg, self.fail = "", fail
+        self.limit = 40.0 if fail else 70.0
+
+    def event(self, e, s):
+        if e.type != pygame.KEYDOWN or self.done:
+            return
+        if self.state == "answer":
+            if pygame.K_0 <= e.key <= pygame.K_9 and len(self.input) < 4:
+                self.input += chr(e.key)
+            elif e.key == pygame.K_BACKSPACE:
+                self.input = self.input[:-1]
+            elif e.key == pygame.K_RETURN and self.input:
+                self.state, self.msg = "decide", ""
+        else:
+            if e.key == pygame.K_r:
+                self.rechecks += 1
+                self.q_checks += 1
+                ok = int(self.input) == self.qs[self.q][1]
+                self.msg = "Re-checking... same answer. It was right. (The doubt will come back.)" if ok else "Re-checking... something looks off. Maybe change it?"
+                self.state = "answer"
+                if not ok:
+                    self.input = ""
+            elif e.key == pygame.K_SPACE:
+                if int(self.input) == self.qs[self.q][1]:
+                    self.correct += 1
+                if self.q_checks == 0:
+                    self.trusted += 1
+                self.q += 1
+                self.input, self.q_checks, self.msg, self.state = "", 0, "", "answer"
+                if self.q >= len(self.qs):
+                    self.end()
+
+    def end(self):
+        self.finish({"correct": self.correct, "rechecks": self.rechecks, "trusted": self.trusted, "time": self.t})
+
+    def update(self, dt, s):
+        self.t += dt
+        if self.t > self.limit:
+            self.end()
+
+    def cheat(self):
+        self.finish({"correct": 3, "rechecks": 5, "trusted": 1, "time": 50.0})
+
+    def draw(self, surf, s):
+        surf.fill(CREAM)
+        for y in range(120, H, 36):
+            pygame.draw.line(surf, (190, 175, 235), (0, y), (W, y), 1)
+        pygame.draw.line(surf, PINK, (110, 0), (110, H), 3)
+        text(surf, "Perfect worksheet: no mistakes allowed", (150, 20), 40, VIOLET)
+        if self.q >= len(self.qs):
+            return
+        text(surf, "Question %d of %d     Time left: %d" % (self.q + 1, len(self.qs), max(0, int(self.limit - self.t))), (150, 66), 30, (90, 90, 130))
+        text(surf, self.qs[self.q][0] + " = ?", (150, 150), 92, INDIGO)
+        pygame.draw.rect(surf, ui.WHITE, (150, 280, 260, 70))
+        pygame.draw.rect(surf, VIOLET, (150, 280, 260, 70), 4)
+        text(surf, self.input + ("_" if self.state == "answer" and int(self.t * 2) % 2 == 0 else ""), (170, 292), 66, INDIGO)
+        if self.state == "decide":
+            panel(surf, (150, 390, 724, 140), (46, 27, 91, 245))
+            text(surf, "What if it's wrong? What if it's not PERFECT?", (180, 405), 40, YELLOW)
+            text(surf, "R  =  re-check it        SPACE  =  trust yourself and move on", (180, 470), 32)
+        elif self.msg:
+            text(surf, self.msg, (150, 400), 28, PINK)
+        else:
+            text(surf, "Type your answer, then press Enter.", (150, 400), 28, LAV_DK)
+        text(surf, "Re-checks: %d" % self.rechecks, (W - 40, 66), 30, PINK, right=True)
+
+
+class FocusGame(Game):
+    def __init__(self):
+        Game.__init__(self)
+        self.px = W / 2
+        self.items = []
+        self.spawn = 0.0
+        self.good = self.good_total = self.hits = 0
+        self.stun = self.flash = 0.0
+        self.facing = "east"
+        self.texts = ["What if I fail?", "Did I say something weird today?", "Everyone is smarter than me.", "I can't concentrate!", "What if Mom is mad?"]
+        self.dur = 24.0
+
+    def update(self, dt, s):
+        self.t += dt
+        k = pygame.key.get_pressed()
+        dx = (1 if (k[pygame.K_d] or k[pygame.K_RIGHT]) else 0) - (1 if (k[pygame.K_a] or k[pygame.K_LEFT]) else 0)
+        if dx:
+            self.facing = "east" if dx > 0 else "west"
+        self.px = max(80, min(W - 80, self.px + dx * 320 * (0.4 if self.stun > 0 else 1) * dt))
+        self.stun = max(0.0, self.stun - dt)
+        self.flash = max(0.0, self.flash - dt)
+        self.spawn -= dt
+        if self.spawn <= 0 and self.t < self.dur - 2:
+            self.spawn = 0.45
+            cloud = self.rng.random() < 0.72
+            if not cloud:
+                self.good_total += 1
+            self.items.append({"x": self.rng.uniform(80, W - 80), "y": -30.0, "vy": self.rng.uniform(220, 300), "cloud": cloud, "txt": self.rng.choice(self.texts)})
+        for it in self.items[:]:
+            it["y"] += it["vy"] * dt
+            if abs(it["x"] - self.px) < 60 and H - 200 < it["y"] < H - 70:
+                self.items.remove(it)
+                if it["cloud"]:
+                    self.hits += 1
+                    self.stun = self.flash = 0.8
+                else:
+                    self.good += 1
+            elif it["y"] > H:
+                self.items.remove(it)
+        if self.t >= self.dur:
+            score = min(0.3, self.good / max(1.0, float(self.good_total)))
+            self.finish({"score": score, "hits": self.hits, "good": self.good, "total": self.good_total})
+
+    def cheat(self):
+        self.finish({"score": 0.2, "hits": 9, "good": 3, "total": 12})
+
+    def draw(self, surf, s):
+        surf.fill((104, 82, 170))
+        pygame.draw.rect(surf, INDIGO, (0, H - 60, W, 60))
+        text(surf, "Homework: stay focused!  (A / D to move)", (W // 2, 20), 40, YELLOW, center=True, shadow=True)
+        for it in self.items:
+            x, y = int(it["x"]), int(it["y"])
+            if it["cloud"]:
+                for ox in (-18, 0, 18):
+                    pygame.draw.circle(surf, PINK, (x + ox, y), 20)
+                text(surf, it["txt"], (x, y + 28), 22, CREAM, center=True, shadow=True)
+            else:
+                pygame.draw.rect(surf, GOOD, (x - 28, y - 20, 56, 40))
+                text(surf, "A+", (x, y - 8), 28, INDIGO_DK, center=True)
+        img = ui.sprite(ui.HERO, self.facing, 3)
+        surf.blit(img, (int(self.px - img.get_width() / 2), H - 60 - img.get_height() + 10))
+        if self.flash > 0:
+            ui.tint(surf, PINK, self.flash)
+        text(surf, "Caught %d     Distractions %d" % (self.good, self.hits), (W // 2, 70), 32, ui.CREAM, center=True, shadow=True)
+
+
+class BedPopups(Game):
+    LINES = ["Get out of bed!", "You have homework!", "If you don't do it, you'll fall behind.", "Everyone else is already done.",
+             "You're wasting time.", "You'll fail and it will be YOUR fault.", "Get UP!", "Why can't you just do it?"]
+
+    def __init__(self):
+        Game.__init__(self)
+        self.pops = []
+        self.next = 0.5
+        self.btn = (362, 540, 300, 64)
+
+    def update(self, dt, s):
+        self.t += dt
+        self.next -= dt
+        if self.next <= 0 and len(self.pops) < 14:
+            self.next = 0.7
+            self.pops.append((self.rng.choice(self.LINES), self.rng.randint(40, W - 420), self.rng.randint(110, 460)))
+
+    def event(self, e, s):
+        if e.type == pygame.MOUSEBUTTONDOWN and e.button == 1 and len(self.pops) >= 7 and hit(self.btn, e.pos):
+            self.finish({})
+        elif e.type == pygame.KEYDOWN and e.key in (pygame.K_RETURN, pygame.K_SPACE) and len(self.pops) >= 7:
+            self.finish({})
+
+    def cheat(self):
+        self.finish({})
+
+    def draw(self, surf, s):
+        surf.fill((24, 16, 48))
+        img = ui.sprite("alien_sleep", "south", 4)
+        surf.blit(img, (W // 2 - img.get_width() // 2, H // 2 - 90))
+        text(surf, "You try to sleep instead...", (W // 2, 18), 44, ui.TEXT, center=True)
+        for t, x, y in self.pops:
+            ui.bubble(surf, t, x, y, 1.0, 2.5, x * 0.01, self.t, 30)
+        if len(self.pops) >= 7:
+            button(surf, self.btn, "Get up and do it", 32, True, hit(self.btn, self.mouse()))
+
+
+class CardMatch(Game):
+    def __init__(self):
+        Game.__init__(self)
+        names = ICONS[:]
+        self.cards = names + names
+        self.rng.shuffle(self.cards)
+        self.flipped, self.matched, self.wait = [], set(), 0.0
+        self.rects = [(140 + (i % 4) * 190, 130 + (i // 4) * 120, 170, 105) for i in range(16)]
+        self.limit = 70.0
+        self.moves = 0
+
+    def event(self, e, s):
+        if e.type != pygame.MOUSEBUTTONDOWN or e.button != 1 or self.wait > 0:
+            return
+        for i, r in enumerate(self.rects):
+            if hit(r, e.pos) and i not in self.matched and i not in self.flipped and len(self.flipped) < 2:
+                self.flipped.append(i)
+                if len(self.flipped) == 2:
+                    self.moves += 1
+                    a, b = self.flipped
+                    if self.cards[a] == self.cards[b]:
+                        self.matched |= {a, b}
+                        self.flipped = []
+                    else:
+                        self.wait = 0.8
+                return
+
+    def update(self, dt, s):
+        self.t += dt
+        if self.wait > 0:
+            self.wait -= dt
+            if self.wait <= 0:
+                self.flipped = []
+        if len(self.matched) == 16 or self.t > self.limit:
+            self.finish({"matches": len(self.matched) // 2, "moves": self.moves})
+
+    def cheat(self):
+        self.finish({"matches": 6, "moves": 14})
+
+    def draw(self, surf, s):
+        surf.fill((70, 48, 120))
+        text(surf, "Help around the house: match the cards", (W // 2, 16), 44, YELLOW, center=True, shadow=True)
+        text(surf, "Time: %d      Pairs: %d / 8" % (max(0, int(self.limit - self.t)), len(self.matched) // 2), (W // 2, 70), 30, center=True)
+        for i, r in enumerate(self.rects):
+            up = i in self.flipped or i in self.matched
+            pygame.draw.rect(surf, CREAM if up else LAV_DK, r)
+            pygame.draw.rect(surf, GOOD if i in self.matched else PINK, r, 4)
+            if up:
+                draw_icon(surf, self.cards[i], r[0] + r[2] // 2, r[1] + r[3] // 2, 32)
+            else:
+                text(surf, "?", (r[0] + r[2] // 2, r[1] + 24), 56, LAV_LT, center=True)
+
+
+class WhackMole(Game):
+    THOUGHTS = ["I'll fail", "They hate me", "I can't do this", "What if...", "I'm so tired", "I'm a weirdo", "Everyone is staring", "Why me?"]
+
+    def __init__(self):
+        Game.__init__(self)
+        self.holes = [(190 + (i % 3) * 290, 190 + (i // 3) * 140) for i in range(9)]
+        self.cur = None
+        self.cur_t = 0.0
+        self.next = 0.5
+        self.hits = self.misses = 0
+        self.dur = 30.0
+        self.txt = ""
+
+    def update(self, dt, s):
+        self.t += dt
+        if self.cur is not None:
+            self.cur_t -= dt
+            if self.cur_t <= 0:
+                self.cur = None
+                self.misses += 1
+                self.next = 0.3
+        else:
+            self.next -= dt
+            if self.next <= 0:
+                self.cur = self.rng.randrange(9)
+                self.cur_t = 1.1
+                self.txt = self.rng.choice(self.THOUGHTS)
+        if self.t >= self.dur:
+            self.finish({"hits": self.hits, "misses": self.misses})
+
+    def event(self, e, s):
+        if e.type == pygame.MOUSEBUTTONDOWN and e.button == 1 and self.cur is not None:
+            hx, hy = self.holes[self.cur]
+            if math.hypot(e.pos[0] - hx, e.pos[1] - (hy - 20)) < 80:
+                self.hits += 1
+                self.cur = None
+                self.next = 0.25
+
+    def cheat(self):
+        self.finish({"hits": 12, "misses": 8})
+
+    def draw(self, surf, s):
+        surf.fill((38, 30, 70))
+        text(surf, "Whack the negative thoughts!", (W // 2, 16), 46, YELLOW, center=True, shadow=True)
+        text(surf, "Hits: %d    Missed: %d    Time: %d" % (self.hits, self.misses, max(0, int(self.dur - self.t))), (W // 2, 70), 30, center=True)
+        for i, (hx, hy) in enumerate(self.holes):
+            pygame.draw.ellipse(surf, (20, 12, 40), (hx - 80, hy, 160, 50))
+            if self.cur == i:
+                pygame.draw.circle(surf, PINK, (hx, hy - 10), 56)
+                pygame.draw.circle(surf, YELLOW, (hx, hy - 10), 56, 4)
+                for k, ln in enumerate(ui.wrap(self.txt, 24, 100)):
+                    text(surf, ln, (hx, hy - 30 + k * 22), 24, ui.WHITE, center=True)
+
+
+class Shooter(Game):
+    THOUGHTS = ["failure", "weirdo", "alone", "what if", "stupid", "tired", "can't", "everyone hates you"]
+
+    def __init__(self):
+        Game.__init__(self)
+        self.x, self.y = W / 2, H - 90
+        self.bullets, self.enemies = [], []
+        self.spawn, self.cool = 0.0, 0.0
+        self.kills, self.lives, self.target = 0, 5, 22
+        self.inv = 0.0
+
+    def update(self, dt, s):
+        self.t += dt
+        k = pygame.key.get_pressed()
+        dx = (1 if (k[pygame.K_d] or k[pygame.K_RIGHT]) else 0) - (1 if (k[pygame.K_a] or k[pygame.K_LEFT]) else 0)
+        dy = (1 if (k[pygame.K_s] or k[pygame.K_DOWN]) else 0) - (1 if (k[pygame.K_w] or k[pygame.K_UP]) else 0)
+        self.x = max(40, min(W - 40, self.x + dx * 380 * dt))
+        self.y = max(300, min(H - 50, self.y + dy * 380 * dt))
+        self.cool -= dt
+        self.inv = max(0.0, self.inv - dt)
+        if k[pygame.K_SPACE] and self.cool <= 0:
+            self.cool = 0.22
+            self.bullets.append([self.x, self.y - 40])
+        self.spawn -= dt
+        if self.spawn <= 0:
+            self.spawn = max(0.35, 0.9 - self.t * 0.01)
+            self.enemies.append({"x": self.rng.uniform(60, W - 60), "y": -30.0, "vy": self.rng.uniform(90, 170), "t": self.rng.choice(self.THOUGHTS)})
+        for b in self.bullets:
+            b[1] -= 620 * dt
+        self.bullets = [b for b in self.bullets if b[1] > -20]
+        for en in self.enemies[:]:
+            en["y"] += en["vy"] * dt
+            for b in self.bullets[:]:
+                if abs(b[0] - en["x"]) < 50 and abs(b[1] - en["y"]) < 28:
+                    self.bullets.remove(b)
+                    if en in self.enemies:
+                        self.enemies.remove(en)
+                        self.kills += 1
+                    break
+            else:
+                if abs(self.x - en["x"]) < 46 and abs(self.y - en["y"]) < 40 and self.inv <= 0:
+                    self.lives -= 1
+                    self.inv = 1.2
+                    self.enemies.remove(en)
+                elif en["y"] > H:
+                    self.enemies.remove(en)
+        if self.lives <= 0:
+            self.lives, self.kills, self.enemies, self.t = 5, 0, [], 0.0
+        if self.kills >= self.target:
+            self.finish({"kills": self.kills})
+
+    def cheat(self):
+        self.finish({"kills": 22})
+
+    def draw(self, surf, s):
+        surf.fill((10, 8, 30))
+        for i in range(60):
+            pygame.draw.rect(surf, ui.CREAM, ((i * 197) % W, int((i * 91 + self.t * (40 + i % 5 * 20)) % H), 2, 2))
+        text(surf, "Shoot the thoughts and escape!   SPACE = fire", (W // 2, 14), 36, YELLOW, center=True, shadow=True)
+        text(surf, "Escaped thoughts: %d / %d     Lives: %d" % (self.kills, self.target, self.lives), (W // 2, 54), 30, center=True)
+        for en in self.enemies:
+            x, y = int(en["x"]), int(en["y"])
+            pygame.draw.ellipse(surf, (200, 40, 80), (x - 46, y - 18, 92, 36))
+            pygame.draw.ellipse(surf, (255, 120, 150), (x - 22, y - 28, 44, 24))
+            text(surf, en["t"], (x, y - 8), 22, ui.WHITE, center=True)
+        for b in self.bullets:
+            pygame.draw.rect(surf, YELLOW, (int(b[0]) - 3, int(b[1]), 6, 18))
+        if self.inv <= 0 or int(self.t * 12) % 2 == 0:
+            img = ui.sprite(ui.HERO, "north", 2)
+            surf.blit(img, (int(self.x) - img.get_width() // 2, int(self.y) - img.get_height() // 2))
+
+
+class ResultScreen(Game):
+
+    def __init__(self, title, rows, desc, bars=True, kind="normal", bullets=None):
+        Game.__init__(self)
+        self.title, self.rows, self.desc, self.bars, self.kind, self.bullets = title, rows, desc, bars, kind, bullets or []
+
+    def update(self, dt, s):
+        self.t += dt
+
+    def event(self, e, s):
+        if self.t > 1.2 and ((e.type == pygame.KEYDOWN and e.key in (pygame.K_RETURN, pygame.K_KP_ENTER if hasattr(pygame, "K_KP_ENTER") else pygame.K_RETURN))
+                             or (e.type == pygame.MOUSEBUTTONDOWN and e.button == 1)):
+            self.finish({})
+
+    def cheat(self):
+        self.finish({})
+
+    def draw(self, surf, s):
+        surf.fill((0, 0, 0) if self.kind == "faint" else (40, 26, 80))
+        text(surf, self.title, (W // 2, 24), 60, YELLOW if self.kind != "faint" else BAD, center=True, shadow=True)
+        y = 110
+        for label, val in self.rows:
+            text(surf, label, (90, y), 36)
+            text(surf, str(val), (520, y), 36, YELLOW)
+            y += 46
+        for b in self.bullets:
+            text(surf, "-  " + b, (90, y), 34)
+            y += 46
+        if self.bars and s is not None:
+            bx = 600
+            by = 110
+            names = (("Energy", "energy", False), ("Health", "health", False), ("Relationship", "relationship", False),
+                     ("Grades", "grades", False), ("Happiness", "happiness", False))
+            for name, key, bad in names:
+                ui.bar(surf, bx, by, name, s.stats[key], bad, 170)
+                by += 40
+        panel(surf, (60, 470, W - 120, 100), (20, 12, 44, 240))
+        for k, ln in enumerate(ui.wrap(self.desc, 28, W - 170)[:3]):
+            text(surf, ln, (84, 484 + k * 28), 28, ui.TEXT)
+        if self.t > 1.2:
+            text(surf, "Press ENTER to continue", (W // 2, 590), 34, YELLOW, center=True)
+
+
+class TextCard(Game):
+
+    def __init__(self, lines, secs=2.5, need_enter=False, bg=(0, 0, 0)):
+        Game.__init__(self)
+        self.lines, self.secs, self.need_enter, self.bg = lines, secs, need_enter, bg
+
+    def update(self, dt, s):
+        self.t += dt
+        if not self.need_enter and self.t >= self.secs:
+            self.finish({})
+
+    def event(self, e, s):
+        if self.need_enter and self.t > 1.0 and ((e.type == pygame.KEYDOWN and e.key == pygame.K_RETURN) or e.type == pygame.MOUSEBUTTONDOWN):
+            self.finish({})
+
+    def cheat(self):
+        self.finish({})
+
+    def draw(self, surf, s):
+        surf.fill(self.bg)
+        y = H // 2 - 30 * len(self.lines)
+        for i, ln in enumerate(self.lines):
+            text(surf, ln, (W // 2, y + i * 62), 60 if i == 0 else 34, YELLOW if i == 0 else ui.TEXT, center=True, shadow=True)
+        if self.need_enter and self.t > 1.0:
+            text(surf, "Press ENTER", (W // 2, H - 70), 34, ui.TEXT, center=True)
+
+
+class VideoCard(TextCard):
+
+    def __init__(self, name):
+        import os
+        TextCard.__init__(self, ["Video: " + name, "(your video goes here)", "Put it at assets/video/%s.mp4 and install opencv-python" % name],
+                          need_enter=True, bg=(18, 10, 40))
+        self.cap = None
+        self.frame = None
+        path = os.path.join(ui.HERE, "assets", "video", name + ".mp4")
+        try:
+            import cv2 
+            if os.path.exists(path):
+                self.cv2 = cv2
+                self.cap = cv2.VideoCapture(path)
+        except Exception:
+            self.cap = None
+
+    def update(self, dt, s):
+        self.t += dt
+        if self.cap is not None:
+            ok, fr = self.cap.read()
+            if not ok:
+                self.finish({})
+                return
+            fr = self.cv2.cvtColor(fr, self.cv2.COLOR_BGR2RGB)
+            img = pygame.image.frombuffer(fr.tobytes(), (fr.shape[1], fr.shape[0]), "RGB")
+            self.frame = pygame.transform.scale(img, (W, H))
+
+    def draw(self, surf, s):
+        if self.frame is not None:
+            surf.blit(self.frame, (0, 0))
+            text(surf, "ENTER = skip", (W - 20, H - 40), 26, ui.TEXT, right=True, shadow=True)
+        else:
+            TextCard.draw(self, surf, s)
