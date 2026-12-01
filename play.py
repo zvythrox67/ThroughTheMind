@@ -9,7 +9,6 @@ import world
 from game import Game, TOTAL_LEVELS, TASKS, INTRO, Dialogue
 from ui import W, H, text, panel
 
-
 class PlayScene:
     def __init__(self, app):
         self.app = app
