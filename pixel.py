@@ -42,7 +42,38 @@ def pine(s, x, base, h=36, w=26):
         pygame.draw.line(s, ui.YELLOW, (x, top), (x + bw // 2, top + h // 2), 1)
     pygame.draw.rect(s, (70, 45, 120), (x - 2, base - 2, 4, 6))
 
+_art = {}
+_img = {}
+
+
+def load_art(name):
+    if name not in _art:
+        _art[name] = pygame.image.load(os.path.join(ui.HERE, "assets", "art", name + ".png")).convert_alpha()
+    return _art[name]
+
+
+def art_bg(room):
+    """Your picture, scaled to fit the half-size canvas (park: fit to width)."""
+    img = load_art(room.art)
+    iw, ih = img.get_size()
+    sc = SW / float(iw) if room.art == "park" else min(SW / float(iw), SH / float(ih))
+    nw, nh = int(iw * sc), int(ih * sc)
+    img = pygame.transform.smoothscale(img, (nw, nh)) if sc < 1 else pygame.transform.scale(img, (nw, nh))
+    s = pygame.Surface((SW, SH))
+    s.fill(ui.INDIGO_DK)
+    s.blit(img, ((SW - nw) // 2, (SH - nh) // 2))
+    return s
+
+
+def sprite_img(name, w, h):
+    key = (name, w, h)
+    if key not in _img:
+        _img[key] = pygame.transform.scale(load_art(name), (max(1, w), max(1, h)))
+    return _img[key]
+
 def make_room_bg(room):
+    if room.art:
+        return art_bg(room)
     s = pygame.Surface((SW, SH))
     f1, f2 = room.floor
     if room.outdoor:
