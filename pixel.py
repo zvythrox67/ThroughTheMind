@@ -195,13 +195,88 @@ def make_room_bg(room):
 def draw_obj(s, o, t):
     x, y, w, h = o.x // 2, o.y // 2, o.w // 2, o.h // 2
     k, c = o.kind, o.color
-    if k in "npcs":
+    if k in ("npcs", "zone", "solid"):
         return
-    if k == "door":
-        pygame.draw.rect(s, (30, 16, 56), (x - 1, y - 1, w + 2, h + 2))
-        pygame.draw.rect(s, shade((150, 100, 90), -0.1), (x + 1, y + 1, w - 2, h - 2))
-        pygame.draw.rect(s, (110, 70, 80), (x + 3, y + 3, w - 6, h - 6), 1)
-        pygame.draw.rect(s, ui.YELLOW, (x + w - 8, y + h // 2, 3, 3))
+    if k.startswith("img:"):
+        s.blit(sprite_img(k[4:], w, h), (x, y))
+        return    
+    if k == "hoop":
+        pygame.draw.rect(s, (30, 16, 56), (x + w // 2 - 1, y - 14, 3, 14))
+        pygame.draw.rect(s, ui.CREAM, (x + 6, y - 2, w - 12, 18))
+        pygame.draw.rect(s, ui.PINK, (x + w // 2 - 8, y + 4, 16, 10), 2)
+        pygame.draw.ellipse(s, ui.CORAL, (x + w // 2 - 9, y + 14, 18, 6), 2)
+        return
+    if k == "bleachers":
+        for i in range(3):
+            pygame.draw.rect(s, shade(c, -0.15 * i), (x + i * 4, y + i * 8, w - i * 8, 9))
+            pygame.draw.rect(s, shade(c, -0.55), (x + i * 4, y + i * 8 + 8, w - i * 8, 1))
+        return
+    if k == "willow":
+        cx = x + w // 2
+        pygame.draw.rect(s, (110, 50, 40), (cx - 3, y + h - 26, 6, 26))
+        for i, off in enumerate(range(-w // 2 + 3, w // 2 - 2, 6)):
+            hh = h - 22 - abs(off) // 3
+            pygame.draw.rect(s, shade(ui.PINK, -0.15), (cx + off, y + abs(off) // 4, 6, hh))
+            pygame.draw.rect(s, ui.PINK, (cx + off + 1, y + abs(off) // 4, 4, hh - 3))
+            pygame.draw.rect(s, ui.YELLOW, (cx + off + 4, y + abs(off) // 4 + 2, 1, hh - 8))
+        return
+    if k == "shelter":
+        pygame.draw.rect(s, (160, 60, 150), (x, y + 12, w, 5))
+        pygame.draw.rect(s, (90, 220, 190), (x + w // 2 - 22, y, 44, 10))
+        for px_ in (x + 2, x + w // 2, x + w - 5):
+            pygame.draw.rect(s, (160, 60, 150), (px_, y + 12, 3, h - 12))
+        pygame.draw.rect(s, (120, 60, 160), (x + 5, y + 19, w // 2 - 7, h - 24))
+        pygame.draw.rect(s, (120, 60, 160), (x + w // 2 + 3, y + 19, w // 2 - 8, h - 24))
+        for i in range(4):
+            pygame.draw.line(s, (190, 120, 210), (x + 8 + i * 12, y + 20), (x + 20 + i * 12, y + 34))
+        pygame.draw.rect(s, (160, 60, 150), (x + 10, y + h - 14, w - 20, 3))
+        return
+    if k == "lamp":
+        cx = x + w // 2
+        pygame.draw.rect(s, (160, 60, 150), (cx - 2, y, 4, h))
+        pygame.draw.rect(s, (160, 60, 150), (cx - 2, y, 14, 3))
+        pygame.draw.rect(s, ui.YELLOW, (cx + 8, y + 3, 7, 4))
+        pygame.draw.rect(s, (120, 40, 120), (cx - 5, y + h - 3, 10, 3))
+        return
+    if k == "car":
+        pygame.draw.rect(s, shade(c, -0.5), (x, y + h // 2 - 2, w, h // 2 - 4))
+        pygame.draw.rect(s, c, (x + 1, y + h // 2, w - 2, h // 2 - 8))
+        pygame.draw.polygon(s, c, [(x + w // 4, y + h // 2), (x + w // 3, y + 4), (x + 2 * w // 3, y + 4), (x + 4 * w // 5, y + h // 2)])
+        pygame.draw.polygon(s, (90, 90, 190), [(x + w // 3 - 2, y + h // 2 - 1), (x + w // 3 + 2, y + 7), (x + w // 2 - 1, y + 7), (x + w // 2 - 1, y + h // 2 - 1)])
+        pygame.draw.polygon(s, (90, 90, 190), [(x + w // 2 + 1, y + h // 2 - 1), (x + w // 2 + 1, y + 7), (x + 2 * w // 3 - 2, y + 7), (x + 3 * w // 4, y + h // 2 - 1)])
+        for wx in (x + w // 5, x + 4 * w // 5 - 2):
+            pygame.draw.circle(s, (30, 16, 56), (wx + 3, y + h - 8), 6)
+            pygame.draw.circle(s, ui.LAV_LT, (wx + 3, y + h - 8), 2)
+        pygame.draw.rect(s, ui.YELLOW, (x, y + h // 2 + 2, 3, 4))
+        return
+    if k == "bush":
+        for i in range(0, w - 8, 8):
+            pygame.draw.circle(s, ui.LAV, (x + 8 + i, y + h // 2 + (i // 8 % 2) * 2), 9)
+        pygame.draw.rect(s, ui.LAV, (x + 4, y + h // 2, w - 8, h // 2))
+        for i in range(0, w, 7):
+            pygame.draw.rect(s, ui.YELLOW, (x + 3 + i, y + 4 + (i * 3) % (h - 6), 2, 2))
+        return
+    if k == "deer":
+        bw = ui.W // 40
+        pygame.draw.ellipse(s, (120, 80, 100), (x + 6, y + 8, w - 14, h - 22))
+        for lx in (x + 8, x + w - 14):
+            pygame.draw.rect(s, (200, 120, 130), (lx, y + h - 16, 3, 14))
+        pygame.draw.rect(s, (200, 120, 130), (x + w - 12, y + 2, 7, 9))
+        pygame.draw.line(s, (60, 30, 50), (x + w - 10, y + 2), (x + w - 12, y - 4))
+        pygame.draw.line(s, (60, 30, 50), (x + w - 7, y + 2), (x + w - 5, y - 4))
+        for dx_ in (10, 16, 22):
+            pygame.draw.rect(s, ui.CREAM, (x + dx_, y + 12, 1, 1))
+        return
+    if k == "rug":
+        pygame.draw.rect(s, shade(c, -0.4), (x, y, w, h))
+        pygame.draw.rect(s, c, (x + 2, y + 2, w - 4, h - 4))
+        pygame.draw.rect(s, ui.PINK, (x + 6, y + 6, w - 12, h - 12), 1)
+        pygame.draw.rect(s, ui.YELLOW, (x + 10, y + 10, w - 20, h - 20), 1)
+        return
+    if k == "shelf":
+        box(s, x, y, w, h, c)
+        for i, bk in enumerate((ui.PINK, ui.BLUE, ui.YELLOW, ui.LAV_LT, ui.CORAL, ui.GOOD, ui.PINK, ui.BLUE)):
+            pygame.draw.rect(s, bk, (x + 4 + i * 8, y + 4, 6, h - 12))
         return
     box(s, x, y, w, h, c)
     if k == "hoop":
