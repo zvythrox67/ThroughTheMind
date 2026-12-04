@@ -410,7 +410,7 @@ def draw_obj(s, o, t):
             pygame.draw.rect(s, ui.YELLOW, (sx + 8, y + 3, 2, 3))
 
 
-PROCEDURAL = ("counselor", "barista", "kid", "stranger")
+PROCEDURAL = ("counselor", "barista", "dad", "kid", "stranger")
 
 def draw_kid(s, fx, fy, shirt):
     pygame.draw.ellipse(s, SHADOW, (fx - 7, fy - 3, 14, 5))
@@ -423,7 +423,7 @@ def draw_kid(s, fx, fy, shirt):
     pygame.draw.rect(s, (30, 16, 56), (fx + 2, fy - 23, 1, 2))
 
 def draw_adult(s, fx, fy, kind):
-    cols = {"teacher": ((90, 60, 50), ui.BLUE), "counselor": ((60, 40, 90), ui.GOOD), "barista": ((200, 120, 80), ui.PINK)}
+    cols = {"teacher": ((90, 60, 50), ui.BLUE), "counselor": ((60, 40, 90), ui.GOOD), "barista": ((200, 120, 80), ui.PINK), "dad": ((50, 40, 60), ui.BLUE)}
     hair, shirt = cols.get(kind, ((60, 50, 80), ui.LAV))
     pygame.draw.ellipse(s, SHADOW, (fx - 9, fy - 3, 18, 6))
     pygame.draw.rect(s, (52, 42, 96), (fx - 6, fy - 13, 12, 13))
@@ -437,6 +437,19 @@ def draw_adult(s, fx, fy, kind):
 
 def draw_sprite(s, name, fx, fy, direction):
     s.blit(ui.sprite(name, direction), (fx - 24, fy - 46))
+
+STARS = ((30, 14), (90, 40), (150, 18), (210, 50), (270, 12), (330, 44), (460, 52), (60, 60), (480, 18), (120, 8), (390, 60), (240, 30))
+
+def twinkle(s, room, t):
+    if not room.outdoor:
+        return
+    for i, (x, y) in enumerate(STARS):
+        v = math.sin(t * 2.2 + i * 1.7)
+        if v > 0.35:
+            star(s, x, y, ui.CREAM)
+            if v > 0.85:
+                pygame.draw.rect(s, ui.YELLOW, (x - 2, y, 5, 1))
+                pygame.draw.rect(s, ui.YELLOW, (x, y - 2, 1, 5))
 
 def draw_scene(s, objs, player, t):
     pname, px, py, facing, bob, moving = player, tremor = player
@@ -455,7 +468,7 @@ def draw_scene(s, objs, player, t):
         elif kind == 1:
             o, n = data
             fx, fy = o.x + n[1], o.y + n[2]
-            if n[0] in ("teacher", "counselor", "barista"):
+            if n[0] in PROCEDURAL:
                 draw_adult(s, fx // 2, fy // 2, n[0])
             else:
                 pygame.draw.ellipse(s, SHADOW, (fx // 2 - 12, fy // 2 - 4, 24, 8))
@@ -464,8 +477,8 @@ def draw_scene(s, objs, player, t):
                 draw_sprite(s, n[0], fx // 2, fy // 2, d)
         else:
             pygame.draw.ellipse(s, SHADOW, (int(px) // 2 - 12, int(py) // 2 - 4, 24, 8))
-            b = int(abs(math.sin(bob)) * 2) if moving else 0
-            draw_sprite(s, pname, int(px) // 2, int(py) // 2 - b, facing)
+            b = int(abs(math.sin(bob)) * 2) if moving else (1 if math.sin(t * 2.0) > 0.6 else 0)
+            tx = ty = 0
             if tremor > 0:
                 tx = int(random.uniform(-tremor, tremor) + 0.5)
                 ty = int(random.uniform(-tremor, tremor) + 0.5)
