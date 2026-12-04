@@ -33,13 +33,9 @@ class Game:
         self.result = None 
         self.rng = random.Random()
 
-    def finish(self):
+    def finish(self, result):
         self.done = True
         self.result = result
-    def say(self, d):
-        if d.choices:
-            self.on_decision(d)
-        self.ui.say(d)
 
     def update(self, dt, s):
         self.t += dt
@@ -234,7 +230,6 @@ def draw_icon(surf, kind, cx, cy, r, bg=CREAM):
     elif kind == "leaf":
         pygame.draw.ellipse(surf, (70, 190, 100), (cx - r, cy - r // 2, r * 2, r))
         pygame.draw.line(surf, (30, 110, 60), (cx - r, cy + r // 3), (cx + r, cy - r // 3), 3)
-
 
 class MemoryObjects(Game):
 
@@ -620,6 +615,10 @@ class FocusGame(Game):
         self.stun = self.flash = 0.0
         self.facing = "east"
         self.texts = ["What if I fail?", "Did I say something weird today?", "Everyone is smarter than me.", "I can't concentrate!", "What if Mom is mad?"]
+        self.facts = ["Mitochondria are the powerhouse of the cell.", "Water is made of hydrogen and oxygen.", "Force equals mass times acceleration.",
+                      "Photosynthesis turns sunlight into sugar.", "A noun is a person, place or thing.", "The Earth orbits the Sun.",
+                      "DNA carries genetic information.", "Energy cannot be created or destroyed.", "Table salt is sodium chloride.",
+                      "A metaphor compares two things directly.", "Gravity pulls objects together.", "Atoms have protons and neutrons."]
         self.dur = 24.0
 
     def update(self, dt, s):
@@ -675,6 +674,53 @@ class FocusGame(Game):
             ui.tint(surf, PINK, self.flash)
         text(surf, "Caught %d     Distractions %d" % (self.good, self.hits), (W // 2, 70), 32, ui.CREAM, center=True, shadow=True)
 
+class VoiceGame(Game):
+    def __init__(self, fail=False):
+        Game.__init__(self)
+        self.tremor = 2.6 if fail else 1.9
+        self.x = self.v = self.in_zone = self.spike = 0.0
+        self.next_spike = 4.0
+        self.dur = 20.0
+
+    def update(self, dt, s):
+        self.t += dt
+        k = pygame.key.get_pressed()
+        dx = (1 if (k[pygame.K_d] or k[pygame.K_RIGHT]) else 0) - (1 if (k[pygame.K_a] or k[pygame.K_LEFT]) else 0)
+        self.next_spike -= dt
+        if self.next_spike <= 0:
+            self.spike, self.next_spike = 1.5, self.rng.uniform(4, 6)
+        self.spike = max(0.0, self.spike - dt)
+        kk = self.tremor * (2.0 if self.spike > 0 else 1.0)
+        self.v += self.rng.uniform(-1, 1) * kk * dt * 6 + dx * dt * 5.5
+        self.v *= max(0.0, 1 - 0.9 * dt)
+        self.x = max(-1.2, min(1.2, self.x + self.v * dt))
+        if abs(self.x) < 0.22:
+            self.in_zone += dt
+        if self.t >= self.dur:
+            self.finish({"score": self.in_zone / self.dur})
+
+    def cheat(self):
+        self.finish({"score": 0.35})
+
+    def draw(self, surf, s):
+        surf.fill((18, 14, 28))
+        mx = W // 2 + self.x * 300
+        wide = 1.0 + (0.5 if self.spike > 0 else 0.0)
+        for i in range(9):
+            ui.draw_eye(surf, 110 + i * 100, 110 + (i % 2) * 40, 26 * wide, 0.9, mx, 380)
+        pygame.draw.polygon(surf, INDIGO, [(W // 2 - 60, 200), (W // 2 + 60, 200), (W // 2 + 220, H), (W // 2 - 220, H)])
+        pygame.draw.rect(surf, (176, 112, 120), (W // 2 - 90, 520, 180, 90))
+        img = ui.sprite(ui.HERO, "north", 3)
+        surf.blit(img, (W // 2 - img.get_width() // 2, 400))
+        pygame.draw.rect(surf, INDIGO, (W // 2 - 330, 300, 660, 40))
+        pygame.draw.rect(surf, LAV, (W // 2 - 330, 300, 660, 40), 3)
+        zw = int(0.44 * 300)
+        pygame.draw.rect(surf, GOOD, (W // 2 - zw, 304, zw * 2, 32))
+        pygame.draw.circle(surf, YELLOW if abs(self.x) < 0.22 else PINK, (int(mx), 320), 18)
+        text(surf, "Present to the class: keep your voice steady (A / D or arrows)", (W // 2, 262), 32, center=True)
+        text(surf, "%d s" % max(0, int(self.dur - self.t)), (W - 30, 20), 32, right=True)
+        text(surf, "Steady: %d%%" % round(100 * self.in_zone / max(0.1, self.t)), (30, 20), 32)
+
 
 class BedPopups(Game):
     LINES = ["Get out of bed!", "You have homework!", "If you don't do it, you'll fall behind.", "Everyone else is already done.",
@@ -704,7 +750,7 @@ class BedPopups(Game):
 
     def draw(self, surf, s):
         surf.fill((24, 16, 48))
-        img = ui.sprite("alien_sleep", "south", 4)
+        img = ui.sprite("alien_lying", "south", 4)
         surf.blit(img, (W // 2 - img.get_width() // 2, H // 2 - 90))
         text(surf, "You try to sleep instead...", (W // 2, 18), 44, ui.TEXT, center=True)
         for t, x, y in self.pops:
