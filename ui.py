@@ -253,6 +253,9 @@ def title_background(clean = False):
     for i in range(14):
         x = i * 80
         pygame.draw.polygon(bg, LAV, [(x, H), (x + 40, H - 150 - (i % 3) * 30), (x + 80, H)])
+    if not clean:
+        pygame.draw.rect(bg, CREAM, (120, 150, 784, 110))
+        pygame.draw.rect(bg, YELLOW, (120, 150, 784, 110), 6)
     return bg
 
 def menu_background():
